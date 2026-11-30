@@ -1134,13 +1134,19 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             [0, 0, plate_w - 1, tag_h - 1], radius=48, fill=255)
         plate.putalpha(pmask)
         img.paste(plate, (plate_x, M), plate)
-        # the tag's drop shadow, then the tag itself
-        tsh = Image.new("RGBA", (tag_w, tag_h), (0, 0, 0, 0))
+        # the tag's drop shadow, then the tag itself. The
+        # shadow lives on a PADDED canvas: drawn at tile size,
+        # the blur clipped at the tile's edge and left harsh
+        # cuts around the corners (Boss, 2026-11-29). Stronger
+        # now, too -- it has to sell the plate sliding under.
+        PAD = 40
+        tsh = Image.new("RGBA", (tag_w + 2 * PAD, tag_h + 2 * PAD),
+                        (0, 0, 0, 0))
         ImageDraw.Draw(tsh).rounded_rectangle(
-            [0, 0, tag_w - 1, tag_h - 1], radius=46,
-            fill=(0, 0, 0, 130))
-        tsh = tsh.filter(ImageFilter.GaussianBlur(9))
-        img.paste(tsh, (X0 + 9, M + 8), tsh)
+            [PAD, PAD, PAD + tag_w - 1, PAD + tag_h - 1],
+            radius=46, fill=(0, 0, 0, 170))
+        tsh = tsh.filter(ImageFilter.GaussianBlur(14))
+        img.paste(tsh, (X0 + 11 - PAD, M + 10 - PAD), tsh)
         tag = Image.new("RGBA", (tag_w, tag_h), (0, 0, 0, 0))
         tdg = ImageDraw.Draw(tag)
         for yy in range(0, tag_h, 4):
@@ -1166,10 +1172,17 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         text(X0 + tag_w + (WD - tag_w - dish_w) / 2 - dish_bb[0],
              ink_bot - dish_bb[3], dish, f_dish, (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
-        text(ix, M + 212, rsub,
-             fit(rsub, 70, WD - 128, rounded=True, bold=False,
-                 weight="thin"),
-             (240, 244, 232))
+        f_sub = fit(rsub, 70, WD - 128, rounded=True, bold=False,
+                    weight="thin")
+        sbb = d.textbbox((0, 0), rsub, font=f_sub)
+        # centered in the gap between the masthead band and the
+        # section headers (Boss, 2026-11-29: it crowded
+        # INGREDIENTS / THE METHOD where it sat)
+        gap_top = M + tag_h + 8
+        gap_bot = M + 292
+        sub_y = (gap_top + (gap_bot - gap_top
+                            - (sbb[3] - sbb[1])) / 2 - sbb[1])
+        text(ix, sub_y, rsub, f_sub, (240, 244, 232))
         text(ix, M + 278, "INGREDIENTS", font(68, rounded=True),
              (238, 243, 228))
         ings = RD["ingredients"] if RD else ["Ground turkey, 1 lb of the 2", "Panko, half a cup",
