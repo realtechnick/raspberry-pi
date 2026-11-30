@@ -157,15 +157,16 @@ controller's "Inventory Overview" button. Layout:
 
 ---
 
-**Night filter (2026-11-29):** `wlsunset` runs in the kiosk
-session at a constant **3300 K** (the LG panel skews cool even at
-its warmest setting, so the correction lives at the source). It
-bends the output gamma ramps -- multiplicative, so blacks stay
-black. wlsunset refuses equal day/night temps, hence the exec
-line `-t 3300 -T 3301`; with no location it computes "polar
-night" and holds the low temp forever. Started by the kiosk
-sway.conf; check with `pgrep -a wlsunset`. Display sleep/wake:
-`swaymsg output HDMI-A-1 disable` / `enable`.
+**Night filter (2026-11-29):** the LG panel skews cool even at
+its warmest setting, so the board warms itself at a constant
+**~3300 K**. The compositor route FAILED -- wlsunset's gamma
+control is rejected by the vc4 KMS driver ("gamma control of
+output failed", no visible change) -- so the tint lives in the
+renderers: board.py and announce.py scale the finished frame's
+channels by (1.0, 0.75, 0.55) before saving. Multiplicative, so
+blacks stay black. `~/board/tint_override` containing `off`
+disables it. Display sleep/wake: `swaymsg output HDMI-A-1
+disable` / `enable`.
 
 ## 3. Themes
 
