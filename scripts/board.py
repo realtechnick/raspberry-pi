@@ -1085,24 +1085,29 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         # filled sage, edged in a gold double rule (Boss,
         # 2026-11-29: the ink-hugging frame looked cramped)
         ink_bot = M + 30 + (dt_bb[3] - dt_bb[1])
-        plate = Image.new("RGBA", (dish_w + 60, tag_h),
-                          (0, 0, 0, 0))
+        # the plate runs all the way to the card's right corner,
+        # mirroring the tag's placement in the left (Boss,
+        # 2026-11-29); radius 48 so its right corner follows the
+        # card's own curve
+        plate_x = tx2 - 30
+        plate_w = (X0 + WD) - plate_x
+        plate = Image.new("RGBA", (plate_w, tag_h), (0, 0, 0, 0))
         pdg = ImageDraw.Draw(plate)
         for yy in range(0, tag_h, 4):
             c = lerp((112, 130, 94), (86, 104, 70), yy / tag_h)
-            pdg.rectangle([0, yy, dish_w + 60, yy + 4],
+            pdg.rectangle([0, yy, plate_w, yy + 4],
                           fill=c + (255,))
         pmask = Image.new("L", plate.size, 0)
         ImageDraw.Draw(pmask).rounded_rectangle(
-            [0, 0, dish_w + 59, tag_h - 1], radius=28, fill=255)
+            [0, 0, plate_w - 1, tag_h - 1], radius=48, fill=255)
         plate.putalpha(pmask)
-        img.paste(plate, (tx2 - 30, M), plate)
+        img.paste(plate, (plate_x, M), plate)
         d.rounded_rectangle(
-            [tx2 - 30, M, tx2 + dish_w + 30, M + tag_h - 1],
-            radius=28, outline=GOLD, width=5)
+            [plate_x, M, X0 + WD - 1, M + tag_h - 1],
+            radius=40, outline=GOLD, width=5)
         d.rounded_rectangle(
-            [tx2 - 21, M + 9, tx2 + dish_w + 21, M + tag_h - 10],
-            radius=21, outline=(240, 244, 232), width=2)
+            [plate_x + 9, M + 9, X0 + WD - 10, M + tag_h - 10],
+            radius=32, outline=(240, 244, 232), width=2)
         text(tx2 - dish_bb[0], ink_bot - dish_bb[3], dish, f_dish,
              (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
