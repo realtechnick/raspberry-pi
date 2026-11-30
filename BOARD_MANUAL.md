@@ -260,7 +260,20 @@ default and nothing breaks.
 - `mins` is minutes since midnight; the current-step highlight is
   the last step whose `mins` has passed.
 - Keep step text under ~110 characters (two wrapped lines at card
-  size) and plan labels short. Ingredients: ~10 rows fit.
+  size) and plan labels short.
+- **Steps paginate (2026-11-30):** up to 12 steps, shown in
+  rounds of six. The round on display holds the current step, so
+  when step 6's time has passed and step 7's `mins` arrives, the
+  board flips to steps 7–12 on its own — synced to the cooking
+  timeline, no interaction. A small gold `7-12` pill on the plan
+  timeline marks the plan point where the flip happens (it sits
+  on the plan entry matching step 7's `time`; give the plan an
+  entry at that time so the marker lands exactly).
+- **Ingredients auto-scale (2026-11-30):** ~10 rows fit at full
+  size (84px titles). More rows step the ingredient type down
+  (floor 54px) until the last row clears the timeline — pills
+  shrink with the type. Very long lists still have a practical
+  ceiling around 14–16 rows.
 - Who writes it: today, Secundo (seeded from the GitHub copy at
   `board/recipe.json`). When Maddy hosts, she fills the same fields
   — via the Secundo–Maddy bridge or a LifeOS `meal_plans` fetch on
