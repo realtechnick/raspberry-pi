@@ -435,12 +435,15 @@ Delete an override file to return to automatic behavior.
    pulling: `py_compile`, run `board.py` **by hand once** (a runtime
    error must surface before the daemon restarts), restart boardd,
    verify the `board.png` timestamp advances.
-   **Cache warning:** GitHub's raw CDN can serve a stale copy for a
-   few minutes after a push (it bit the recipe.json pull on
-   2026-11-29 — the code arrived, the data didn't, and the TV showed
-   the old card with a live clock). Always pull with a cache-buster:
-   append `?x=$(date +%s)` to the raw URL, and verify the pulled
-   file actually contains the change (a grep) before rendering.
+   **Cache warning:** GitHub's raw CDN can serve a stale copy for
+   minutes after a push (it bit twice on 2026-11-29 — once serving
+   the old recipe.json, once the old board.py, the second time
+   DESPITE a `?x=` cache-buster query). Pull through the API
+   instead, which serves current content:
+   `curl -sL -H 'Accept: application/vnd.github.raw' -o <file>
+   https://api.github.com/repos/realtechnick/raspberry-pi/contents/<path>`
+   And ALWAYS verify the pulled file actually contains the change
+   (a grep) before rendering — the grep is what caught both bites.
 
 ### 7.2 Design changes
 Iterate renders **on Secundo's VM first** (same script runs there;
