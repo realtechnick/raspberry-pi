@@ -199,11 +199,42 @@ experiment was dropped by Boss's word.)
 | `SCHEDULE` | list of `(time, title, note)` | `time` like `"8:00 PM"`, or `""` for ANYTIME rows. Highlight logic parses these — keep the format exact. |
 | `now_block(hour)` | returns `(label, head, [4 lines], next_up)` | Dayparts: MORNING 05–10 · MIDDAY 10–14 · AFTERNOON 14–18 · EVENING 18–21 · wind-down 21–05. `next_up` is legacy — still in the data, no longer rendered (the schedule highlight made it redundant). |
 | Dinner box | title, 3 menu lines, plan strip, serves line | Heads-up only — do not grow it into a recipe. |
-| Recipe card | title, subtitle, ingredient list, steps `(minutes_since_midnight, "H:MM", text)`, plan `[(time, label)]` | Step highlight = last step whose time has passed. |
+| Recipe card | **Data now — see §4.4.** The built-in default in `board.py` is only a fallback. | Step highlight = last step whose time has passed. |
 
 Until real collectors are wired, a day's contents are updated by
 editing these (see §7.1). The board faithfully time-tracks whatever
 it is given.
+
+### 4.4 Recipe (`recipe.json`) — the Maddy-facing seam
+
+Since 2026-11-29 the recipe card reads its content from
+`~/board/recipe.json` on every render, exactly like the pantry and
+inventory feeds. A recipe is **data, not code**: filling one in
+takes no code change, no GitHub push, and no approval. If the file
+is missing or malformed, the card falls back to its built-in
+default and nothing breaks.
+
+```json
+{
+  "dish": "Skillet Turkey Meatballs",
+  "subtitle": "Weeknight skillet · serves 2 · on the table at 6:00 PM",
+  "ingredients": ["Ground turkey, 1 lb of the 2", "Panko, half a cup"],
+  "steps": [{"mins": 1040, "time": "5:20", "text": "Mix ..."}],
+  "plan": [{"time": "5:20", "label": "Mix & roll"}]
+}
+```
+
+- `mins` is minutes since midnight; the current-step highlight is
+  the last step whose `mins` has passed.
+- Keep step text under ~110 characters (two wrapped lines at card
+  size) and plan labels short. Ingredients: ~10 rows fit.
+- Who writes it: today, Secundo (seeded from the GitHub copy at
+  `board/recipe.json`). When Maddy hosts, she fills the same fields
+  — via the Secundo–Maddy bridge or a LifeOS `meal_plans` fetch on
+  the pantry-fetch pattern — and boardd picks it up next cycle.
+- The day's schedule / day texts / dinner heads-up are still
+  editorial data in `board.py` (§4.2); they get the same JSON
+  treatment (`day.json`) when the Maddy handoff is built.
 
 ### 4.3 Pantry alerts (`pantry.json`)
 
