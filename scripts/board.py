@@ -417,6 +417,26 @@ def pantry_alerts():
         return None
 
 
+def location_color(loc):
+    """Pill fill for an ingredient's home location, matched by
+    keyword (Boss, 2026-11-29: locations wear colored pills --
+    chest freezer is blue, every family gets its own color)."""
+    s = (loc or "").lower()
+    if "chest freezer" in s:
+        return (84, 118, 172)
+    if "freezer" in s:
+        return (116, 156, 198)
+    if "fridge" in s or "refrigerator" in s:
+        return (78, 146, 134)
+    if "spice" in s:
+        return (178, 102, 74)
+    if "pantry" in s or "cabinet" in s or "lazy susan" in s:
+        return (172, 134, 82)
+    if "counter" in s:
+        return (126, 146, 90)
+    return (138, 126, 148)
+
+
 def recipe_data():
     """Tonight's recipe, filled in at ~/board/recipe.json; None when
     absent or malformed (the card then uses its built-in default).
@@ -430,7 +450,13 @@ def recipe_data():
         p = os.path.join(os.path.expanduser("~"), "board", "recipe.json")
         with open(p) as f:
             r = json.load(f)
-        ings = [str(x) for x in r["ingredients"]]
+        ings = []
+        for x in r["ingredients"]:
+            if isinstance(x, dict):
+                ings.append([str(x["item"]),
+                             str(x.get("location") or "") or None])
+            else:
+                ings.append([str(x), None])
         steps = [(int(s["mins"]), str(s["time"]), str(s["text"]))
                  for s in r["steps"]]
         plan = [(str(x["time"]), str(x["label"])) for x in r["plan"]]
@@ -897,11 +923,26 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 "Mozzarella balls, the last of them",
                 "Olive oil, for the pan", "Salt & pepper, to taste"]
         iy = M + 388
+        f_loc = font(40, rounded=True)
         for ing in ings:
+            if isinstance(ing, (list, tuple)):
+                name = ing[0]
+                loc = ing[1] if len(ing) > 1 else None
+            else:
+                name, loc = ing, None
             leaf(ix + 6, iy + 36, 44, CREAM)
-            text(ix + 66, iy, ing,
-                 fit(ing, 66, 940, rounded=True, bold=False),
-                 (240, 244, 232))
+            pw = (d.textlength(loc, font=f_loc) + 46) if loc else 0
+            f_ing = fit(name, 66, 940 - (pw + 18 if pw else 0),
+                        rounded=True, bold=False)
+            text(ix + 66, iy, name, f_ing, (240, 244, 232))
+            if loc:
+                # the location rides in a pill after the name,
+                # a little smaller than the name itself
+                px0 = ix + 66 + d.textlength(name, font=f_ing) + 18
+                d.rounded_rectangle([px0, iy + 8, px0 + pw, iy + 62],
+                                    radius=27,
+                                    fill=location_color(loc))
+                text(px0 + 23, iy + 14, loc, f_loc, (240, 244, 232))
             iy += 106
         sx = X0 + 1080
         text(sx, M + 312, "THE METHOD", font(54, rounded=True),
