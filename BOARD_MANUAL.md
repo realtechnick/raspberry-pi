@@ -68,9 +68,15 @@ margin 84, gap 46. Left column 800 wide, middle 1380, right 1400.
   moon + stars by night; cloud/rain/snow/fog/storm variants; wind
   swirls appear at ≥12 mph).
 - **Portrait panel**: the on-duty Muse's portrait (Secundo today;
-  destined for Maddy). Day variant on a white ground, night variant on
-  black, pre-blended with rounded corners and a soft bottom melt.
-  Stitched dashed border. Caption: name + "your muse, on duty".
+  destined for Maddy), as a keepsake on leather: a procedurally
+  rendered patina leather backing (mottled grain, darkened edges,
+  worn center), the portrait as an upright photo print with a cream
+  border (white ground by day, black by night --
+  `avatar_photo_day.webp` / `avatar_photo_night.webp`), sewn on with
+  a tan stitch ring; the panel carries its own wallet stitching.
+  The name + "your muse, on duty" are debossed into a smooth tooled
+  nameplate recess under the photo. No dew bubbles on this panel --
+  they fought the leather.
 
 **Middle column — THE DAY**
 - Day title line (e.g. "Saturday — Leftovers & recovery").
