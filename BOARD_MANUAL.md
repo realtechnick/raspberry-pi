@@ -157,6 +157,16 @@ controller's "Inventory Overview" button. Layout:
 
 ---
 
+**Night filter (2026-11-29):** `wlsunset` runs in the kiosk
+session at a constant **3300 K** (the LG panel skews cool even at
+its warmest setting, so the correction lives at the source). It
+bends the output gamma ramps -- multiplicative, so blacks stay
+black. wlsunset refuses equal day/night temps, hence the exec
+line `-t 3300 -T 3301`; with no location it computes "polar
+night" and holds the low temp forever. Started by the kiosk
+sway.conf; check with `pgrep -a wlsunset`. Display sleep/wake:
+`swaymsg output HDMI-A-1 disable` / `enable`.
+
 ## 3. Themes
 
 Two full palettes, same Japandi cottage-core language (sage/olive,
