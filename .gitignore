@@ -1,0 +1,19 @@
+# Secrets — never commit these, in any form
+*token*
+*secret*
+*.key
+*.pem
+.env
+credentials*
+
+# Disk images / backups (too big for git; store elsewhere)
+*.img
+*.img.gz
+*.zip
+
+# OS junk
+.DS_Store
+
+# Local scratch (board render previews, python bytecode)
+render-test/
+__pycache__/
