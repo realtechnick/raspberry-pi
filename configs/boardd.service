@@ -1,0 +1,21 @@
+[Unit]
+Description=MusePi board daemon (boardd)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/technick/board
+# Wait for Wi-Fi (gateway answers a ping), capped at ~2 minutes so a
+# network problem can never wedge the board forever; then a 10-second
+# settle delay. boardd self-heals from there: it renders every 30s and
+# the weather fetch catches up on its own once the network is real.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do ping -c1 -W2 192.168.4.1 >/dev/null 2>&1 && break; sleep 4; done; sleep 10'
+ExecStart=/usr/bin/python3 /home/technick/board/boardd.py
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:/home/technick/board/boardd.log
+StandardError=append:/home/technick/board/boardd.log
+
+[Install]
+WantedBy=default.target
