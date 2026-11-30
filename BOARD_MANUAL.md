@@ -226,8 +226,13 @@ default and nothing breaks.
 }
 ```
 
+- An ingredient renders as a TITLE at full size: everything
+  after the first comma in its text drops to a second line,
+  indented, in smaller softer type (the quantity/detail line).
+  That split is a render rule — authors still write natural
+  strings like "Garlic, 3 cloves, sliced thin".
 - An ingredient may carry a `location`; it renders as a colored
-  pill after the name, a little smaller than the name itself.
+  pill after the title, a little smaller than the title itself.
   Colors are keyword-matched in `location_color()`: chest freezer
   deep blue, other freezers pale blue, fridge family teal, spice
   rust, pantry/cabinet tan, counter olive, anything else plum.
