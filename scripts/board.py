@@ -1041,8 +1041,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         GOLD = (240, 205, 150)
         panel(X0, M, WD, H - 2 * M, BURG_T, BURG_B, radius=48,
               grad=(0.0, 1.0))
-        bubbles(X0, M, [(WD - 110, 74, 26), (WD - 52, 130, 16),
-                        (WD - 70, (H - 2 * M) - 64, 20)])
+        bubbles(X0, M, [(WD - 70, (H - 2 * M) - 64, 20)])
         # DINNER TIME sits inside a cream corner TAG that
         # envelops it, like the label on a real recipe card
         # (Boss, 2026-11-29): the earlier feathered wash read as
@@ -1077,8 +1076,22 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         RD = recipe_data()
         dish = RD["dish"] if RD else "Skillet Turkey Meatballs"
         tx2 = X0 + tag_w + 42
-        text(tx2, M + 48, dish,
-             fit(dish, 126, X0 + WD - 64 - tx2, rounded=True),
+        f_dish = fit(dish, 126, X0 + WD - 36 - 28 - tx2,
+                     rounded=True)
+        dish_w = int(d.textlength(dish, font=f_dish))
+        dish_bb = d.textbbox((0, 0), dish, font=f_dish)
+        # baseline-aligned with the DINNER TIME ink in the tag,
+        # and framed in its own gold double-rule border
+        ink_bot = M + 30 + (dt_bb[3] - dt_bb[1])
+        ink_top = ink_bot - (dish_bb[3] - dish_bb[1])
+        d.rounded_rectangle(
+            [tx2 - 30, ink_top - 18, tx2 + dish_w + 30,
+             ink_bot + 18], radius=28, outline=GOLD, width=5)
+        d.rounded_rectangle(
+            [tx2 - 21, ink_top - 9, tx2 + dish_w + 21,
+             ink_bot + 9], radius=21, outline=(240, 244, 232),
+            width=2)
+        text(tx2 - dish_bb[0], ink_bot - dish_bb[3], dish, f_dish,
              (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
         text(ix, M + 212, rsub,
