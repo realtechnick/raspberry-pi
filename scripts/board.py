@@ -79,7 +79,7 @@ PALETTES = {
         SAGE_T=(85, 102, 69), SAGE_B=(60, 75, 48),
         SAGE=(150, 172, 128), SAGE_DEEP=(172, 196, 150),
         OLIVE=(186, 204, 164), INK=(233, 229, 213),
-        SOFT=(170, 170, 150), LINE=(96, 98, 80),
+        SOFT=(196, 194, 172), LINE=(96, 98, 80),
         SHADOWC=(8, 8, 6, 140), PILL_HL=(88, 90, 72),
         HL_B=(75, 77, 61), DISC1=(92, 112, 76), DISC2=(82, 98, 68)),
 }
@@ -450,18 +450,18 @@ def location_color(loc):
     chest freezer is blue, every family gets its own color)."""
     s = (loc or "").lower()
     if "chest freezer" in s:
-        return (84, 118, 172)
+        return (70, 98, 143)
     if "freezer" in s:
-        return (116, 156, 198)
+        return (74, 99, 126)
     if "fridge" in s or "refrigerator" in s:
-        return (78, 146, 134)
+        return (57, 107, 98)
     if "spice" in s:
-        return (178, 102, 74)
+        return (116, 67, 48)
     if "pantry" in s or "cabinet" in s or "lazy susan" in s:
-        return (172, 134, 82)
+        return (103, 80, 49)
     if "counter" in s:
-        return (126, 146, 90)
-    return (138, 126, 148)
+        return (83, 96, 59)
+    return (95, 87, 102)
 
 
 def recipe_data():
@@ -1238,7 +1238,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         for title, det, loc in parsed:
             leaf(ix + 6, iy + 36 - (84 - T_SIZE), 44, CREAM)
             pw = (d.textlength(loc, font=f_loc) + 36) if loc else 0
-            f_ing = fit(title, T_SIZE, 960 - (pw + 16 if pw else 0),
+            f_ing = fit(title, T_SIZE, 950 - (pw + 16 if pw else 0),
                         rounded=True, bold=False)
             text(ix + 66, iy, title, f_ing, (240, 244, 232))
             if loc:
@@ -1286,7 +1286,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         shown = steps[first:first + PER]
         f_step = font(68, rounded=True, bold=False)
         f_num = font(58, rounded=True)
-        sy = M + 372
+        sy = M + 384
         for j, (mins, tstr, txt) in enumerate(shown):
             words = txt.split()
             lines, cur_l = [], ""
@@ -1530,7 +1530,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                      fit(s, 54, RW - 112, rounded=True, bold=False), c)
                 py_ += 70
     avail, temp = vitals()
-    vt = "musepi \u00b7 main board v0.4"
+    vt = "musepi \u00b7 main board v0.5"
     if avail: vt += f" \u00b7 memory available {avail} MB"
     if temp: vt += f" \u00b7 cpu {temp:.0f}\u00b0C"
     fw = font(32, rounded=True)
