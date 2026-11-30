@@ -887,7 +887,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
              fit(rsub, 62, WD - 128, rounded=True, bold=False,
                  weight="thin"),
              (240, 244, 232))
-        text(ix, M + 326, "INGREDIENTS", font(54, rounded=True),
+        text(ix, M + 312, "INGREDIENTS", font(54, rounded=True),
              (238, 243, 228))
         ings = RD["ingredients"] if RD else ["Ground turkey, 1 lb of the 2", "Panko, half a cup",
                 "Egg, 1, beaten", "Italian seasoning, 1 tsp",
@@ -896,7 +896,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 "Frozen broccoli, the 12 oz bag",
                 "Mozzarella balls, the last of them",
                 "Olive oil, for the pan", "Salt & pepper, to taste"]
-        iy = M + 408
+        iy = M + 388
         for ing in ings:
             leaf(ix + 6, iy + 36, 44, CREAM)
             text(ix + 66, iy, ing,
@@ -904,7 +904,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                  (240, 244, 232))
             iy += 106
         sx = X0 + 1080
-        text(sx, M + 326, "THE METHOD", font(54, rounded=True),
+        text(sx, M + 312, "THE METHOD", font(54, rounded=True),
              (238, 243, 228))
         steps = RD["steps"] if RD else [(1040, "5:20", "Mix turkey, panko, egg, Italian seasoning, garlic and salt until just combined."),
                  (1048, "5:28", "Roll 16 meatballs, golf-ball size. Damp hands keep the mix from sticking."),
@@ -919,11 +919,34 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 cur = i
         f_step = font(62, rounded=True, bold=False)
         f_num = font(58, rounded=True)
-        sy = M + 392
+        sy = M + 372
         for i, (mins, tstr, txt) in enumerate(steps):
+            words = txt.split()
+            lines, cur_l = [], ""
+            for w_ in words:
+                t2 = (cur_l + " " + w_).strip()
+                if d.textlength(t2, font=f_step) <= (X0 + WD - 64) - (sx + 118) or not cur_l:
+                    cur_l = t2
+                else:
+                    lines.append(cur_l)
+                    cur_l = w_
+            if cur_l:
+                lines.append(cur_l)
             if i == cur:
+                # the plate HUGS the text: its bottom is the wrapped
+                # block's measured ink bottom + pad, never a fixed
+                # height (the fixed sy+192 plate sliced through the
+                # second line's ink -- measured bottom is ~sy+215.
+                # Boss, 2026-11-29). Caps keep it off the next row
+                # and off the timeline for freak-descender texts.
+                tb, ly_m = 0, sy + 62
+                for ln in lines[:2]:
+                    tb = max(tb, ly_m + d.textbbox((0, 0), ln,
+                                                   font=f_step)[3])
+                    ly_m += 72
+                pb = min(tb + 20, sy + 232, M + 1752)
                 d.rounded_rectangle(
-                    [sx - 28, sy - 16, X0 + WD - 40, sy + 192], radius=28,
+                    [sx - 28, sy - 16, X0 + WD - 40, pb], radius=28,
                     fill=lerp(BURG_B, (10, 4, 6), 0.5),
                     outline=lerp(BURG_B, CREAM, 0.3), width=2)
             cx, cy = sx + 46, sy + 46
@@ -937,21 +960,10 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             # small so the step text itself carries the row
             text(sx + 118, sy + 6, tstr, font(48, rounded=True),
                  GOLD)
-            words = txt.split()
-            lines, cur_l = [], ""
-            for w_ in words:
-                t2 = (cur_l + " " + w_).strip()
-                if d.textlength(t2, font=f_step) <= (X0 + WD - 64) - (sx + 118) or not cur_l:
-                    cur_l = t2
-                else:
-                    lines.append(cur_l)
-                    cur_l = w_
-            if cur_l:
-                lines.append(cur_l)
-            ly2 = sy + 66
+            ly2 = sy + 62
             for ln in lines[:2]:
                 text(sx + 118, ly2, ln, f_step, (240, 244, 232))
-                ly2 += 74
+                ly2 += 72
             sy += 230
         ty = H - M - 274
         plan = RD["plan"] if RD else [("5:20", "Mix & roll"), ("5:36", "Sear"),
