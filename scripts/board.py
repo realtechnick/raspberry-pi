@@ -417,6 +417,31 @@ def pantry_alerts():
         return None
 
 
+def recipe_data():
+    """Tonight's recipe, filled in at ~/board/recipe.json; None when
+    absent or malformed (the card then uses its built-in default).
+
+    This is the Maddy-facing seam: a recipe is DATA, not code.
+    Filling in the fields -- dish, subtitle, ingredients[], steps[]
+    ({mins, time, text}), plan[] ({time, label}) -- takes no code
+    change, no GitHub push, and no approval. Same pattern as
+    pantry.json / inventory.json."""
+    try:
+        p = os.path.join(os.path.expanduser("~"), "board", "recipe.json")
+        with open(p) as f:
+            r = json.load(f)
+        ings = [str(x) for x in r["ingredients"]]
+        steps = [(int(s["mins"]), str(s["time"]), str(s["text"]))
+                 for s in r["steps"]]
+        plan = [(str(x["time"]), str(x["label"])) for x in r["plan"]]
+        if not (ings and steps and plan):
+            return None
+        return {"dish": str(r["dish"]), "subtitle": str(r["subtitle"]),
+                "ingredients": ings, "steps": steps, "plan": plan}
+    except Exception:
+        return None
+
+
 def render(theme="auto", wx=None, recipe=None, page=None):
     from PIL import Image, ImageDraw, ImageFilter
     if wx is None:
@@ -851,19 +876,20 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         ix = X0 + 64
         f_dt = font(140, rounded=True)
         text(ix, M + 40, "DINNER TIME", f_dt, CREAM)
-        dish = "Skillet Turkey Meatballs"
+        RD = recipe_data()
+        dish = RD["dish"] if RD else "Skillet Turkey Meatballs"
         tx2 = ix + int(d.textlength("DINNER TIME", font=f_dt)) + 44
         text(tx2, M + 76, dish,
              fit(dish, 100, X0 + WD - 64 - tx2, rounded=True),
              (240, 244, 232))
-        rsub = "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
+        rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
         text(ix, M + 212, rsub,
              fit(rsub, 62, WD - 128, rounded=True, bold=False,
                  weight="thin"),
              (240, 244, 232))
         text(ix, M + 326, "INGREDIENTS", font(54, rounded=True),
              (238, 243, 228))
-        ings = ["Ground turkey, 1 lb of the 2", "Panko, half a cup",
+        ings = RD["ingredients"] if RD else ["Ground turkey, 1 lb of the 2", "Panko, half a cup",
                 "Egg, 1, beaten", "Italian seasoning, 1 tsp",
                 "Garlic, 2 cloves, minced",
                 "Compound garlic butter, 2 tbsp",
@@ -880,7 +906,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         sx = X0 + 1080
         text(sx, M + 326, "THE METHOD", font(54, rounded=True),
              (238, 243, 228))
-        steps = [(1040, "5:20", "Mix turkey, panko, egg, Italian seasoning, garlic and salt until just combined."),
+        steps = RD["steps"] if RD else [(1040, "5:20", "Mix turkey, panko, egg, Italian seasoning, garlic and salt until just combined."),
                  (1048, "5:28", "Roll 16 meatballs, golf-ball size. Damp hands keep the mix from sticking."),
                  (1056, "5:36", "Sear in olive oil over medium-high, turning, until browned all over, 8 to 10 minutes."),
                  (1066, "5:46", "Drop the heat, add the garlic butter, and baste until they hit 165°F inside."),
@@ -928,7 +954,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 ly2 += 74
             sy += 230
         ty = H - M - 274
-        plan = [("5:20", "Mix & roll"), ("5:36", "Sear"),
+        plan = RD["plan"] if RD else [("5:20", "Mix & roll"), ("5:36", "Sear"),
                 ("5:46", "Garlic butter"), ("6:00", "Plate it up")]
         ly3 = ty + 148
         d.line([ix + 70, ly3, X0 + WD - 134, ly3],
