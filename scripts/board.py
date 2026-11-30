@@ -1,0 +1,1139 @@
+#!/usr/bin/env python3
+"""musepi main board — design mock renderer (iteration 2).
+
+3840x2160 design canvas (LG 4K landscape). Japandi cottage-core with
+skeuomorphic touches (soft shadows, glossy sheen, stitched borders,
+plaques and pills) and a hint of Frutiger Aero (airy discs, dew bubbles).
+Iteration-2 fixes: clock auto-fits inside a bordered plaque (the PM was
+clipped in v1), all data text auto-fits or right-aligns (weather hi/lo
+and the dinner serves line overflowed in v1).
+Content is MOCK (Fri Nov 27 Thanksgiving) except live clock, weather
+(Open-Meteo, keyless, quiet fallback) and the vitals footer.
+Lives on the Pi as ~/board/board.py; this is the repo copy.
+"""
+import glob, json, math, os, random, subprocess, sys, time, urllib.request
+from datetime import datetime
+
+W, H = 3840, 2160
+HOME = os.path.expanduser("~")
+OUT = os.path.join(HOME, "board", "board.png")
+XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
+
+PAPER = (243, 238, 228)
+PANEL_T = (239, 232, 215)
+PANEL_B = (229, 220, 196)
+PANEL_DEEP = (226, 217, 193)
+SAGE_T = (143, 163, 127)
+SAGE_B = (112, 131, 95)
+SAGE = (143, 163, 130)
+SAGE_DEEP = (107, 114, 80)
+OLIVE = (84, 92, 64)
+INK = (62, 66, 52)
+SOFT = (112, 114, 94)
+LINE = (198, 188, 162)
+CREAM = (250, 247, 240)
+
+# Theme palettes — render() loads one into the module globals.
+# Dark = Japandi after sundown: warm charcoal ground, moss panels,
+# luminous sage accents, cream ink.
+PALETTES = {
+    "light": dict(
+        PAPER=(243, 238, 228), PANEL_T=(239, 232, 215),
+        PANEL_B=(229, 220, 196), PANEL_DEEP=(226, 217, 193),
+        SAGE_T=(143, 163, 127), SAGE_B=(112, 131, 95),
+        SAGE=(143, 163, 130), SAGE_DEEP=(107, 114, 80),
+        OLIVE=(84, 92, 64), INK=(62, 66, 52), SOFT=(112, 114, 94),
+        LINE=(198, 188, 162), SHADOWC=(118, 106, 76, 120),
+        PILL_HL=(216, 206, 178), HL_B=(208, 198, 168),
+        DISC1=(168, 190, 150), DISC2=(190, 198, 160)),
+    "dark": dict(
+        PAPER=(36, 38, 32), PANEL_T=(57, 59, 48),
+        PANEL_B=(45, 47, 38), PANEL_DEEP=(67, 69, 56),
+        SAGE_T=(85, 102, 69), SAGE_B=(60, 75, 48),
+        SAGE=(150, 172, 128), SAGE_DEEP=(172, 196, 150),
+        OLIVE=(186, 204, 164), INK=(233, 229, 213),
+        SOFT=(170, 170, 150), LINE=(96, 98, 80),
+        SHADOWC=(8, 8, 6, 140), PILL_HL=(88, 90, 72),
+        HL_B=(75, 77, 61), DISC1=(92, 112, 76), DISC2=(82, 98, 68)),
+}
+
+
+# Type scale — every text element on the board takes one of these
+# sizes, and one of two weights (bold for titles, regular for body),
+# so the whole page reads as one system instead of a pile of sizes.
+T_H1 = 84      # panel headlines
+T_H2 = 60      # panel headers
+T_TITLE = 58   # row titles, menu items
+T_BODY = 50    # body lines, notes, strips
+T_SMALL = 40   # kickers and labels
+T_MICRO = 32   # footer
+
+
+def theme_for(wx, now=None):
+    """auto theme: dark between sunset and sunrise (Open-Meteo daily
+    sun times ride along with the weather fetch); hour fallback."""
+    now = now or datetime.now()
+    if wx and len(wx) > 5 and wx[4] and wx[5]:
+        return "dark" if (now >= wx[4] or now < wx[5]) else "light"
+    return "dark" if (now.hour >= 17 or now.hour < 7) else "light"
+
+
+def find_font(*keys):
+    roots = [os.path.expanduser("~/.local/share/fonts"),
+             "/usr/share/fonts"]
+    files = []
+    for root in roots:
+        files += glob.glob(root + "/**/*.ttf", recursive=True) + \
+            glob.glob(root + "/**/*.otf", recursive=True)
+    for keyset in keys:
+        for f in files:
+            name = os.path.basename(f).lower()
+            if all(k in name for k in keyset):
+                return f
+    return files[0] if files else None
+
+
+WEIGHTS = {"thin": 200, "normal": 400, "bold": 700, "black": 900}
+
+
+def font(size, rounded=False, bold=True, weight=None, display=False):
+    from PIL import ImageFont
+    # Nunito everywhere (Boss, 2026-11-28): one variable font, weight
+    # chosen by name or number — thin 200 / normal 400 / bold 700 /
+    # black 900. The rounded/display params are legacy hints from the
+    # Liberation/Fredoka era and no longer select a different family.
+    if weight is None:
+        weight = 700 if bold else 400
+    if isinstance(weight, str):
+        weight = WEIGHTS[weight]
+    path = find_font(("nunito",), ("liberationsans", "bold"),
+                     ("dejavusans", "bold"))
+    f = ImageFont.truetype(path, size)
+    if path and "nunito" in os.path.basename(path).lower():
+        try:
+            f.set_variation_by_axes([weight])
+        except Exception:
+            pass
+    return f
+
+
+def weather():
+    """Open-Meteo for Wyoming, PA — no key. (tempF, label, hi, lo,
+    sunset, sunrise) or None. Cached 10 min so the board daemon's
+    30-second re-renders don't hammer the API."""
+    cache = os.path.join(HOME, "board", "wx_cache.json")
+    try:
+        if time.time() - os.path.getmtime(cache) < 600:
+            t, label, hi, lo, ss, sr, code, wind = \
+                json.load(open(cache))
+            parse = lambda s: datetime.fromisoformat(s) if s else None
+            return t, label, hi, lo, parse(ss), parse(sr), code, wind
+    except Exception:
+        pass
+    try:
+        url = ("https://api.open-meteo.com/v1/forecast?latitude=41.3122"
+               "&longitude=-75.8366&current=temperature_2m,weather_code,"
+               "wind_speed_10m"
+               "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset"
+               "&temperature_unit=fahrenheit&wind_speed_unit=mph"
+               "&timezone=America%2FNew_York")
+        with urllib.request.urlopen(url, timeout=4) as r:
+            j = json.load(r)
+        codes = {0: "Clear", 1: "Mostly clear", 2: "Partly cloudy",
+                 3: "Overcast", 45: "Fog", 48: "Fog", 51: "Drizzle",
+                 53: "Drizzle", 55: "Drizzle", 61: "Rain", 63: "Rain",
+                 65: "Rain", 71: "Snow", 73: "Snow", 75: "Snow",
+                 80: "Showers", 81: "Showers", 82: "Showers",
+                 95: "Thunderstorm"}
+        cur = j["current"]
+        try:
+            sunset = datetime.fromisoformat(j["daily"]["sunset"][0])
+            sunrise = datetime.fromisoformat(j["daily"]["sunrise"][0])
+        except Exception:
+            sunset = sunrise = None
+        out = (round(cur["temperature_2m"]),
+               codes.get(cur["weather_code"], ""),
+               round(j["daily"]["temperature_2m_max"][0]),
+               round(j["daily"]["temperature_2m_min"][0]),
+               sunset, sunrise,
+               cur["weather_code"], round(cur["wind_speed_10m"]))
+        try:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            json.dump([out[0], out[1], out[2], out[3],
+                       sunset.isoformat() if sunset else None,
+                       sunrise.isoformat() if sunrise else None,
+                       out[6], out[7]],
+                      open(cache, "w"))
+        except Exception:
+            pass
+        return out
+    except Exception:
+        return None
+
+
+SCHEDULE = [
+    ("10:15 AM", "Morning briefing", "The day, pulled together"),
+    ("12:00 PM", "Leftover lunch", "The fridge is full; graze freely"),
+    ("2:00 PM", "Midday briefing", "Check the morning's threads"),
+    ("4:00 PM", "Fresh air reset", "A short walk, if the day allows"),
+    ("6:00 PM", "Leftovers, plated", "Turkey & the works, encore"),
+    ("8:00 PM", "Zelda: Ocarina of Time", "Co-op run with Kelsie, 25 hrs in"),
+    ("", "eBay re-listings", "Weekend list, whenever it fits"),
+    ("", "Board updates", "Today's contents, refreshed"),
+]
+
+
+def now_block(hour):
+    if 5 <= hour < 10:
+        return ("MORNING", "A slow Saturday",
+                ["Recovery rules: water first, food second.",
+                 "Briefing at 10:15 pulls the day together.",
+                 "The fridge is full — lunch needs no plan.",
+                 "Nowhere to be. That's the point."],
+                "12:00 PM — Leftover lunch")
+    if 10 <= hour < 14:
+        return ("MIDDAY", "Leftovers & lounging",
+                ["Friday was the feast; today is the echo.",
+                 "Midday briefing at 2:00, threads tied.",
+                 "A walk at 4:00 if the day allows.",
+                 "Pie counts as a food group today."],
+                "2:00 PM — Midday briefing")
+    if 14 <= hour < 18:
+        return ("AFTERNOON", "The quiet after",
+                ["Dinner is already cooked — it's in the fridge.",
+                 "Reheat at 6:00; the recipe card has the steps.",
+                 "Fresh broccoli is tonight's one cooked thing.",
+                 "Evening: Hyrule, if the legs hold."],
+                "6:00 PM — Leftovers, plated")
+    if 18 <= hour < 21:
+        return ("EVENING", "Encore plates & Hyrule",
+                ["Leftovers, plated — zero cooking heroics.",
+                 "Then Zelda with Kelsie at 8:00, 25 hours in.",
+                 "Mom's visit: survived, fed, wined.",
+                 "Hydrate. That is the whole assignment."],
+                "8:00 PM — Zelda: Ocarina of Time")
+    return ("EVENING", "Wind-down mode",
+            ["The feast is behind us; the fridge remembers.",
+             "Leftovers keep through the weekend.",
+             "Tomorrow: eBay re-listings, maybe.",
+             "Rest is the whole agenda now."],
+            "10:15 AM — Morning briefing, tomorrow")
+
+def vitals():
+    try:
+        mem = {}
+        for line in open("/proc/meminfo"):
+            k, v = line.split(":")
+            mem[k] = int(v.split()[0])
+        avail = mem["MemAvailable"] // 1024
+    except Exception:
+        avail = None
+    try:
+        temp = int(open("/sys/class/thermal/thermal_zone0/temp").read()) / 1000
+    except Exception:
+        temp = None
+    return avail, temp
+
+
+def lerp(a, b, t):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def art_kind(code):
+    """Open-Meteo weather code -> conditions-art kind."""
+    if code == 0:
+        return "clear"
+    if code == 1:
+        return "mostly_clear"
+    if code == 2:
+        return "partly"
+    if code == 3:
+        return "overcast"
+    if code in (45, 48):
+        return "fog"
+    if code in (51, 53, 55):
+        return "drizzle"
+    if code in (61, 63, 65, 66, 67, 80, 81, 82):
+        return "rain"
+    if code in (71, 73, 75, 77, 85, 86):
+        return "snow"
+    if code in (95, 96, 99):
+        return "storm"
+    return "overcast"
+
+
+def conditions_art(img, over, cx, cy, kind, night, windy=False):
+    """Pictogram for the weather panel, drawn on a transparent tile and
+    pasted at (cx, cy). Palette-relative (clouds mix PANEL_DEEP/CREAM),
+    so it sits right in both themes. night swaps sun for a crescent
+    moon; windy adds swirl strokes."""
+    from PIL import Image, ImageDraw
+    SUN = (243, 203, 96)
+    SUN_IN = (255, 226, 140)
+    MOON = (240, 235, 205)
+    CLOUD = lerp(PANEL_DEEP, CREAM, 0.38)
+    CLOUD_D = lerp(PANEL_DEEP, CREAM, 0.10)
+    DROP = (126, 168, 208)
+    FLAKE = (245, 248, 250)
+    BOLT = (246, 208, 84)
+    tile = Image.new("RGBA", (480, 260), (0, 0, 0, 0))
+    t = ImageDraw.Draw(tile)
+    X, Y = 240, 104
+
+    def cloud(dx, dy, fill, s=1.0):
+        t.ellipse([X + dx - 104 * s, Y + dy - 2 * s,
+                   X + dx - 10 * s, Y + dy + 62 * s], fill=fill + (255,))
+        t.ellipse([X + dx - 52 * s, Y + dy - 44 * s,
+                   X + dx + 52 * s, Y + dy + 60 * s], fill=fill + (255,))
+        t.ellipse([X + dx + 8 * s, Y + dy - 8 * s,
+                   X + dx + 104 * s, Y + dy + 58 * s], fill=fill + (255,))
+        # int box: Pillow 10.2 rounded_rectangle rejects float coords
+        t.rounded_rectangle([int(X + dx - 104 * s), int(Y + dy + 16 * s),
+                             int(X + dx + 104 * s), int(Y + dy + 58 * s)],
+                            radius=int(20 * s), fill=fill + (255,))
+
+    def sun(dx, dy, r=54):
+        for a in range(0, 360, 45):
+            ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+            t.line([X + dx + ca * (r + 12), Y + dy + sa * (r + 12),
+                    X + dx + ca * (r + 34), Y + dy + sa * (r + 34)],
+                   fill=SUN + (255,), width=11)
+        t.ellipse([X + dx - r, Y + dy - r, X + dx + r, Y + dy + r],
+                  fill=SUN + (255,))
+        t.ellipse([X + dx - r * 0.68, Y + dy - r * 0.68,
+                   X + dx + r * 0.68, Y + dy + r * 0.68],
+                  fill=SUN_IN + (255,))
+
+    def moon(dx, dy, r=52):
+        t.ellipse([X + dx - r, Y + dy - r, X + dx + r, Y + dy + r],
+                  fill=MOON + (255,))
+        alpha = tile.getchannel("A")
+        ad = ImageDraw.Draw(alpha)
+        ad.ellipse([X + dx - r * 0.28, Y + dy - r * 1.18,
+                    X + dx + r * 1.35, Y + dy + r * 0.75], fill=0)
+        tile.putalpha(alpha)
+        for sx, sy, sr in [(-88, -52, 5), (-64, 20, 4), (88, -66, 4)]:
+            t.ellipse([X + dx + sx - sr, Y + dy + sy - sr,
+                       X + dx + sx + sr, Y + dy + sy + sr],
+                      fill=MOON + (255,))
+
+    def drops(n, length, spread=150):
+        for i in range(n):
+            x = X - spread / 2 + spread * (i + 0.5) / n
+            t.line([x, Y + 72, x - 6, Y + 72 + length],
+                   fill=DROP + (255,), width=8)
+
+    def flakes():
+        for i in range(5):
+            x = X - 70 + i * 35
+            y = Y + 86 + (i % 2) * 22
+            for a in (0, 60, 120):
+                ca = math.cos(math.radians(a)) * 11
+                sa = math.sin(math.radians(a)) * 11
+                t.line([x - ca, y - sa, x + ca, y + sa],
+                       fill=FLAKE + (255,), width=5)
+
+    def bolt():
+        t.polygon([(X + 6, Y + 54), (X - 22, Y + 102), (X - 2, Y + 102),
+                   (X - 12, Y + 138), (X + 28, Y + 88), (X + 6, Y + 88)],
+                  fill=BOLT + (255,))
+
+    od = ImageDraw.Draw(over)
+    if kind == "clear":
+        if night:
+            moon(0, -4)
+        else:
+            od.ellipse([cx - 115, cy - 115, cx + 115, cy + 115],
+                       fill=SUN + (24,))
+            sun(0, -4)
+    elif kind == "mostly_clear":
+        if night:
+            moon(-40, -18, 44)
+        else:
+            sun(-40, -18, 46)
+        cloud(54, 28, CLOUD, 0.72)
+    elif kind == "partly":
+        if night:
+            moon(-54, -28, 38)
+        else:
+            sun(-54, -28, 40)
+        cloud(18, 18, CLOUD, 0.95)
+    elif kind == "overcast":
+        cloud(-28, -22, CLOUD_D, 0.9)
+        cloud(24, 14, CLOUD, 1.0)
+    elif kind == "fog":
+        cloud(0, -10, CLOUD, 0.95)
+        for i, (ln, yy) in enumerate([(150, 76), (110, 98), (140, 120)]):
+            x0 = X - ln / 2 + (12 if i == 1 else 0)
+            t.line([x0, Y + yy, x0 + ln, Y + yy],
+                   fill=SOFT + (255,), width=9)
+            t.ellipse([x0 - 4, Y + yy - 4, x0 + 5, Y + yy + 5],
+                      fill=SOFT + (255,))
+            t.ellipse([x0 + ln - 5, Y + yy - 4, x0 + ln + 4, Y + yy + 5],
+                      fill=SOFT + (255,))
+    elif kind == "drizzle":
+        cloud(0, -10, CLOUD, 1.0)
+        drops(4, 20)
+    elif kind == "rain":
+        cloud(0, -10, CLOUD, 1.0)
+        drops(6, 34)
+    elif kind == "snow":
+        cloud(0, -10, CLOUD, 1.0)
+        flakes()
+    elif kind == "storm":
+        cloud(-16, -14, CLOUD_D, 0.9)
+        cloud(14, 6, CLOUD, 1.0)
+        bolt()
+    if windy:
+        for ox, oy, ln in [(96, -34, 74), (108, 4, 58)]:
+            t.line([X + ox, Y + oy, X + ox + ln, Y + oy],
+                   fill=SAGE_DEEP + (255,), width=8)
+            t.arc([X + ox + ln - 16, Y + oy - 15,
+                   X + ox + ln + 14, Y + oy + 15],
+                  start=270, end=90, fill=SAGE_DEEP + (255,), width=8)
+    img.paste(tile, (cx - 240, cy - 130), tile)
+
+
+def inventory_data():
+    """Full inventory snapshot dropped at ~/board/inventory.json by
+    the LifeOS fetch (--inventory mode); None when absent."""
+    try:
+        p = os.path.join(os.path.expanduser("~"), "board",
+                         "inventory.json")
+        with open(p) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def pantry_alerts():
+    """Inventory alerts dropped at ~/board/pantry.json by the
+    LifeOS fetch; None when absent (the section simply hides)."""
+    try:
+        p = os.path.join(os.path.expanduser("~"), "board", "pantry.json")
+        with open(p) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def render(theme="auto", wx=None, recipe=None, page=None):
+    from PIL import Image, ImageDraw, ImageFilter
+    if wx is None:
+        wx = weather()
+    if theme == "auto":
+        theme = theme_for(wx)
+    globals().update(PALETTES[theme])
+    img = Image.new("RGB", (W, H), PAPER)
+    over = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    do = ImageDraw.Draw(over)
+    d = ImageDraw.Draw(img)
+    now = datetime.now()
+    if recipe is None:
+        recipe = 16 <= now.hour < 20
+
+    # --- linen ground: an 8px weave cell (warp/weft shading) tiled into
+    # a 240px tile with slubs and fibre flecks, then tiled over the page ---
+    cell = 8
+    small = Image.new("RGB", (cell, cell))
+    px = small.load()
+    for yy in range(cell):
+        for xx in range(cell):
+            dx = -6 if (xx // 2) % 2 else 2
+            dy = -5 if (yy // 2) % 2 else 2
+            px[xx, yy] = tuple(max(0, min(255, PAPER[i] + dx + dy))
+                               for i in range(3))
+    ltile = Image.new("RGB", (240, 240))
+    for tx in range(0, 240, cell):
+        for ty in range(0, 240, cell):
+            ltile.paste(small, (tx, ty))
+    ltd = ImageDraw.Draw(ltile, "RGBA")
+    r2 = random.Random(7)
+    for _ in range(5):
+        yy = r2.randrange(240)
+        ltd.line([0, yy, 240, yy], fill=(120, 108, 84, 26), width=2)
+    for _ in range(260):
+        x, y = r2.randrange(240), r2.randrange(240)
+        c = (255, 255, 255, 20) if r2.random() < 0.5 else (110, 100, 80, 18)
+        ltd.line([x, y, x + r2.randrange(2, 7), y], fill=c, width=1)
+    for tx in range(0, W, 240):
+        for ty in range(0, H, 240):
+            img.paste(ltile, (tx, ty))
+
+    def soft_disc(cx, cy, r, color, strength):
+        # Smooth radial falloff, computed small and upscaled. The old
+        # version drew 10 flat rings; at the board's old VNC scale the
+        # steps averaged away, but at native 4K on the TV they showed
+        # as literal bands (Boss, 2026-11-29). The tile is a flat
+        # PAPER->color lerp like the rings were, pasted through a
+        # feathered circular mask so the linen survives outside it.
+        S = 256
+        small = Image.new("RGB", (S, S), PAPER)
+        mask = Image.new("L", (S, S), 0)
+        spx = small.load()
+        mpx = mask.load()
+        c = (S - 1) / 2
+        for yy in range(S):
+            for xx in range(S):
+                t = math.hypot(xx - c, yy - c) / c
+                if t < 1:
+                    a = strength * (1 - t) ** 1.4 + 0.02 * (1 - t)
+                    spx[xx, yy] = tuple(int(v) for v in lerp(PAPER, color, a))
+                    mpx[xx, yy] = 255 if t < 0.97 else int(255 * (1 - t) / 0.03)
+        tile = small.resize((2 * r, 2 * r), Image.BICUBIC)
+        m = mask.resize((2 * r, 2 * r), Image.BICUBIC)
+        x0, y0 = cx - r, cy - r
+        cx0, cy0 = max(0, x0), max(0, y0)
+        cx1, cy1 = min(W, x0 + 2 * r), min(H, y0 + 2 * r)
+        box = (cx0 - x0, cy0 - y0, cx1 - x0, cy1 - y0)
+        img.paste(tile.crop(box), (cx0, cy0), m.crop(box))
+
+    soft_disc(W - 260, 130, 640, DISC1, 0.38)
+    soft_disc(200, H - 120, 560, DISC2, 0.32)
+
+    def fit(s, size, max_w, rounded=True, bold=True, min_size=34,
+            weight=None):
+        while size > min_size:
+            f = font(size, rounded=rounded, bold=bold, weight=weight)
+            if d.textlength(s, font=f) <= max_w:
+                return f
+            size -= 4
+        return font(min_size, rounded=rounded, bold=bold, weight=weight)
+
+    def panel(x, y, w, h, top=PANEL_T, bottom=PANEL_B, radius=44,
+              outline=None, owidth=4, sheen=True, grad=(0.0, 1.0)):
+        # one soft shadow: drawn at half scale, blurred, upscaled
+        pad = 44
+        sh = Image.new("RGBA", ((w + pad * 2) // 2, (h + pad * 2) // 2),
+                       (0, 0, 0, 0))
+        shd = ImageDraw.Draw(sh)
+        shd.rounded_rectangle([pad // 2, pad // 2 + 5, pad // 2 + w // 2,
+                               pad // 2 + 5 + h // 2], radius=radius // 2,
+                              fill=SHADOWC)
+        sh = sh.filter(ImageFilter.GaussianBlur(9)).resize(
+            (w + pad * 2, h + pad * 2), Image.BICUBIC)
+        img.paste(sh, (x - pad, y - pad + 4), sh)
+        # body on its own tile: gradient + sheen, alpha-clipped by the
+        # rounded mask, pasted once — a single clean edge, no overshoot
+        tile = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        td2 = ImageDraw.Draw(tile)
+        step = 4
+        for yy in range(0, h, step):
+            c = lerp(top, bottom,
+                     grad[0] + (yy / max(1, h)) * (grad[1] - grad[0]))
+            td2.rectangle([0, yy, w, yy + step], fill=c + (255,))
+        if sheen:
+            # sheen on its own strip, composited over: ImageDraw cannot
+            # alpha-blend in place on an RGBA image (it replaces the RGB
+            # and keeps only the ink's alpha — learned by pixel sample)
+            sh_h = int(h * 0.42)
+            strip = Image.new("RGBA", (w, sh_h), (0, 0, 0, 0))
+            sd = ImageDraw.Draw(strip)
+            for yy in range(sh_h):
+                a = int(44 * (1 - yy / max(1, sh_h)) ** 1.6)
+                sd.line([0, yy, w, yy], fill=(255, 255, 255, a))
+            tile.alpha_composite(strip, (0, 0))
+        mask = Image.new("L", (w, h), 0)
+        md = ImageDraw.Draw(mask)
+        md.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+        tile.putalpha(mask)
+        img.paste(tile, (x, y), tile)
+        if outline:
+            d.rounded_rectangle([x, y, x + w - 1, y + h - 1], radius=radius,
+                                outline=outline, width=owidth)
+
+    def bubbles(x, y, spots):
+        for bx, by, r in spots:
+            do.ellipse([x + bx - r, y + by - r, x + bx + r, y + by + r],
+                       fill=(255, 255, 255, 16),
+                       outline=(255, 255, 255, 66), width=3)
+            do.ellipse([x + bx - r * 0.45, y + by - r * 0.55,
+                        x + bx - r * 0.05, y + by - r * 0.15],
+                       fill=(255, 255, 255, 52))
+
+    def leaf(x, y, s, color):
+        d.polygon([(x, y), (x + s * 0.5, y - s * 0.30), (x + s, y),
+                   (x + s * 0.5, y + s * 0.30)], fill=color)
+        d.line([x + 4, y, x + s - 4, y], fill=PAPER, width=3)
+
+    def text(x, y, s, f, fill=INK):
+        d.text((x, y), s, font=f, fill=fill)
+
+    def centered(cx, y, s, f, fill=INK):
+        w = d.textlength(s, font=f)
+        d.text((cx - w / 2, y), s, font=f, fill=fill)
+
+    def stitched(x, y, w, h, inset=28, color=CREAM):
+        x0, y0, x1, y1 = x + inset, y + inset, x + w - inset, y + h - inset
+        dash, gap, wd = 30, 20, 5
+        xx = x0 + 46
+        while xx < x1 - 46:
+            d.line([xx, y0, min(xx + dash, x1 - 46), y0], fill=color, width=wd)
+            d.line([xx, y1, min(xx + dash, x1 - 46), y1], fill=color, width=wd)
+            xx += dash + gap
+        yy = y0 + 46
+        while yy < y1 - 46:
+            d.line([x0, yy, x0, min(yy + dash, y1 - 46)], fill=color, width=wd)
+            d.line([x1, yy, x1, min(yy + dash, y1 - 46)], fill=color, width=wd)
+            yy += dash + gap
+
+    M = 84
+    GAP = 46
+    LX, LW = M, 800
+    MX = LX + LW + GAP
+    MW = 1380
+    RX = MX + MW + GAP
+    RW = W - M - RX
+
+    # ---------- INVENTORY PAGE (full-page takeover) ----------
+    if page == "inventory":
+        inv = inventory_data()
+        GOLD = (240, 205, 150) if theme == "dark" else (176, 124, 44)
+        stats = (inv or {}).get("stats", {})
+        text(M + 4, M + 2, "LIFEOS \u00b7 KITCHEN INVENTORY",
+             font(T_SMALL, bold=True), SAGE_DEEP)
+        text(M, M + 58, "Inventory Overview", font(108, weight="black"),
+             INK)
+        # total + in stock ride in the header band as compact chips;
+        # last updated sits right-aligned beneath them
+        upd = "Last updated \u2014"
+        if inv and inv.get("generated"):
+            upd = "Last updated " + inv["generated"]
+        f_up = font(38, weight="thin")
+        text(W - M - d.textlength(upd, font=f_up), M + 240, upd, f_up,
+             SOFT)
+        chips = [("TOTAL ITEMS", stats.get("total")),
+                 ("IN STOCK", stats.get("in_stock"))]
+        cw_, ch_ = 560, 210
+        for i, (lab, num) in enumerate(chips):
+            cx0 = W - M - (2 - i) * cw_ - (1 - i) * 36
+            panel(cx0, M + 16, cw_, ch_, PANEL_T, PANEL_B, radius=40)
+            text(cx0 + 44, M + 46, lab, font(38, bold=True), SOFT)
+            ns = "\u2014" if num is None else str(num)
+            text(cx0 + 44, M + 96, ns, font(96, weight="black"), INK)
+        # four list boxes across the center, one per category, each
+        # with its count in a bubble beside the title; grocery is blue
+        ay, ah = 392, H - M - 392
+        bw = (W - 2 * M - 3 * 36) // 4
+        BLUE_T = (58, 74, 102) if theme == "dark" else (110, 130, 158)
+        BLUE_B = (34, 44, 64) if theme == "dark" else (78, 98, 128)
+        CREAM_TX = (240, 244, 232)
+        SUB_TX = (206, 214, 190)
+        SUB_BLUE = (196, 208, 226)
+
+        def entry(x, y, name, detail, sub=SUB_TX):
+            text(x, y, name, fit(name, 50, bw - 112), CREAM_TX)
+            if detail:
+                text(x, y + 64, detail, fit(detail, 38, bw - 112,
+                                            bold=False), sub)
+
+        def att_box(i, title, count, blue=False):
+            bx = M + i * (bw + 36)
+            panel(bx, ay, bw, ah, BLUE_T if blue else SAGE_T,
+                  BLUE_B if blue else SAGE_B, radius=48)
+            bubbles(bx, ay, [(bw - 90, ah - 80, 24), (66, 84, 18)])
+            leaf(bx + 52, ay + 88, 58,
+                 (170, 190, 220) if blue else SAGE_DEEP)
+            f_t = fit(title, 58, bw - 300, bold=True)
+            text(bx + 124, ay + 40, title, f_t,
+                 (240, 244, 232) if blue else GOLD)
+            if count is not None:
+                cs = str(count)
+                f_c = font(58, weight="black")
+                ccx = bx + 124 + d.textlength(title, font=f_t) + 68
+                d.ellipse([ccx - 52, ay + 23, ccx + 52, ay + 127],
+                          fill=(240, 244, 232) if blue else GOLD)
+                bb = d.textbbox((0, 0), cs, font=f_c)
+                d.text((ccx - (bb[0] + bb[2]) / 2,
+                        ay + 75 - (bb[1] + bb[3]) / 2), cs, font=f_c,
+                       fill=BLUE_B if blue else (58, 50, 30))
+            return bx + 56
+
+        ey = ay + 190
+        x0 = att_box(0, "USE SOON", (inv or {}).get("use_soon_total"))
+        us = (inv or {}).get("use_soon") or []
+        if not inv:
+            entry(x0, ey, "No inventory data yet",
+                  "the fetch hasn't run")
+        elif not us:
+            text(x0, ey, "Nothing expiring this week",
+                 font(50, weight="thin"), CREAM_TX)
+        for j, it in enumerate(us[:8]):
+            ed = it.get("exp_date") or ""
+            try:
+                edt = datetime.strptime(ed, "%Y-%m-%d").date()
+                tdy = datetime.now().date()
+                if edt < tdy:
+                    desc = "past its date"
+                elif edt == tdy:
+                    desc = "expires today"
+                else:
+                    desc = "by " + edt.strftime("%b ") + str(edt.day)
+            except Exception:
+                desc = ""
+            det = (desc + " \u00b7 " + it["location"]) if desc \
+                else it["location"]
+            entry(x0, ey + j * 138, it["item"], det)
+        ust = (inv or {}).get("use_soon_total") or 0
+        if ust > 8:
+            text(x0, ey + 8 * 138, f"+{ust - 8} more expiring",
+                 font(44, weight="thin"), GOLD)
+        x1 = att_box(1, "RUNNING LOW", stats.get("low"))
+        low = (inv or {}).get("low_items") or []
+        if inv and not low:
+            text(x1, ey, "Nothing running low",
+                 font(50, weight="thin"), CREAM_TX)
+        for j, it in enumerate(low[:9]):
+            det = it.get("quantity") or ""
+            if it.get("location"):
+                det = (det + " \u00b7 " if det else "") + it["location"]
+            entry(x1, ey + j * 138, it["item"], det)
+        if len(low) > 9:
+            text(x1, ey + 9 * 138, f"+{len(low) - 9} more running low",
+                 font(44, weight="thin"), GOLD)
+        x2 = att_box(2, "FORGOTTEN",
+                     (inv or {}).get("forgotten_total"))
+        fo = (inv or {}).get("forgotten") or []
+        if inv and not fo:
+            text(x2, ey, "Nothing forgotten",
+                 font(50, weight="thin"), CREAM_TX)
+        for j, it in enumerate(fo[:7]):
+            det = (f"{it['location'].lower()} \u00b7 {it['days']} days "
+                   "untouched")
+            entry(x2, ey + j * 138, it["item"], det)
+        fot = (inv or {}).get("forgotten_total") or 0
+        if fot > 7:
+            text(x2, ey + 7 * 138, f"+{fot - 7} more in the freezer",
+                 font(44, weight="thin"), GOLD)
+        x3 = att_box(3, "GROCERY LIST", stats.get("grocery"), blue=True)
+        gro = (inv or {}).get("grocery_items") or []
+        if inv and not gro:
+            text(x3, ey, "The list is clear",
+                 font(50, weight="thin"), CREAM_TX)
+        for j, it in enumerate(gro[:9]):
+            entry(x3, ey + j * 138, it["item"], it.get("quantity"),
+                  sub=SUB_BLUE)
+        avail, temp = vitals()
+        vt = "musepi \u00b7 inventory overview"
+        if avail:
+            vt += f" \u00b7 memory available {avail} MB"
+        if temp:
+            vt += f" \u00b7 cpu {temp:.0f}\u00b0C"
+        centered(W / 2, H - 76, vt, font(32), SOFT)
+        img = Image.alpha_composite(img.convert("RGBA"),
+                                    over).convert("RGB")
+        img.save(OUT)
+        return OUT
+
+    # ---------- LEFT: clock plaque ----------
+    ph_h = 500
+    panel(LX, M, LW, ph_h, PANEL_B, PANEL_DEEP, radius=48)
+    d.rounded_rectangle([LX + 7, M + 7, LX + LW - 8, M + ph_h - 8],
+                        radius=42, outline=OLIVE, width=6)
+    d.rounded_rectangle([LX + 22, M + 22, LX + LW - 23, M + ph_h - 23],
+                        radius=34, outline=SAGE, width=3)
+    # clock stack: Liberation Sans Bold, everything centered, and the
+    # vertical gaps measured from real ink heights so the spacing is
+    # even (top gap = between gaps = bottom gap)
+    clock = now.strftime("%-I:%M")
+    ampm = now.strftime("%p")
+    size = 250
+    # the TIME is the star: sized and centered in the plaque on its
+    # own. AM/PM rides beside it, shrunk to whatever room centering
+    # leaves -- off-center is fine, leaving the box is not
+    # (Boss, 2026-11-29)
+    while size > 120:
+        f_c = font(size, bold=True)
+        if d.textlength(clock, font=f_c) <= LW - 90:
+            break
+        size -= 8
+    cw = d.textlength(clock, font=f_c)
+    asize = int(size * 0.30)
+    f_a = font(asize, bold=True)
+    room = (LW - cw) / 2 - 59
+    while asize > 24 and d.textlength(ampm, font=f_a) > room:
+        asize -= 2
+        f_a = font(asize, bold=True)
+    f_w = font(92, rounded=True)
+    f_d = font(54, rounded=True)
+    wk = now.strftime("%A")
+    dt = now.strftime("%B %-d, %Y")
+
+    def ink(s, f):
+        bb = d.textbbox((0, 0), s, font=f)
+        return bb[3] - bb[1], bb[1]
+
+    hc, tc = ink(clock, f_c)
+    hw, tw = ink(wk, f_w)
+    hd, td = ink(dt, f_d)
+    gap = (ph_h - (hc + hw + hd)) / 4
+    y = M + gap
+    gx = LX + (LW - cw) / 2
+    text(gx, y - tc, clock, f_c, OLIVE)
+    # AM/PM sits on the same ink bottom as the time (Boss, 2026-11-29)
+    ab = d.textbbox((0, 0), ampm, font=f_a)
+    text(gx + cw + 14, y + hc - ab[3], ampm, f_a, SAGE_DEEP)
+    y += hc + gap
+    centered(LX + LW / 2, y - tw, wk, f_w, INK)
+    y += hw + gap
+    centered(LX + LW / 2, y - td, dt, f_d, SOFT)
+
+    # ---------- LEFT: weather ----------
+    wy = M + ph_h + 44
+    panel(LX, wy, LW, 300)
+    # the three left lines share one ink edge, not one draw x (at
+    # 148px the temp's side bearings pushed it visibly right --
+    # Boss, 2026-11-29)
+    def inkx(x, s, f):
+        return x - d.textbbox((0, 0), s, font=f)[0]
+
+    f_wp = font(T_SMALL, rounded=True)
+    text(inkx(LX + 44, "WYOMING, PA", f_wp), wy + 26, "WYOMING, PA",
+         f_wp, SOFT)
+    if wx:
+        # temp + condition centered under the WYOMING label, shifted
+        # right off the panel edge (Boss, 2026-11-29)
+        f_tmp = font(148, rounded=True)
+        centered(LX + 161, wy + 66, f"{wx[0]}°", f_tmp, SAGE_DEEP)
+        f_cd = font(T_BODY, rounded=True, bold=False)
+        centered(LX + 161, wy + 228, wx[1], f_cd, INK)
+        hilo = f"Hi {wx[2]}° · Lo {wx[3]}°"
+        f_hl = fit(hilo, T_BODY, 330, rounded=True, bold=False)
+        text(LX + LW - 42 - d.textlength(hilo, font=f_hl), wy + 228,
+             hilo, f_hl, SOFT)
+        if len(wx) > 7:
+            night = False
+            if wx[4] and wx[5]:
+                night = not (wx[5] <= now < wx[4])
+            conditions_art(img, over, LX + 578, wy + 138,
+                           art_kind(wx[6]), night, wx[7] >= 12)
+    else:
+        f_tmp = font(148, rounded=True)
+        centered(LX + 161, wy + 66, "--°", f_tmp, SAGE_DEEP)
+        text(LX + 46, wy + 224, "Weather unavailable", font(50), SOFT)
+
+    # ---------- LEFT: portrait ----------
+    py = wy + 300 + 46
+    ph = H - M - py
+    panel(LX, py, LW, ph, SAGE_T, SAGE_B, radius=48)
+    stitched(LX, py, LW, ph)
+    bubbles(LX, py, [(86, ph - 120, 30), (150, ph - 66, 18),
+                     (LW - 96, 120, 22),
+                     (58, 700, 14), (46, 556, 20), (68, 416, 12),
+                     (42, 292, 16), (120, 92, 12), (172, 58, 9),
+                     (750, 300, 14), (764, 472, 20), (740, 644, 12),
+                     (758, 806, 16), (238, 952, 12), (592, 992, 14),
+                     (644, 928, 10)])
+    av = None
+    try:
+        av = Image.open(os.path.join(HOME, "board", "avatar_" + ("night" if theme == "dark" else "day") + ".webp")).convert("RGBA")
+    except Exception:
+        av = None
+    if av is not None:
+        img.paste(av, (LX + 40, py + 40), av)
+        centered(LX + LW / 2, py + 876, "SECUNDO", font(84, rounded=True), CREAM)
+        centered(LX + LW / 2, py + 876 + 116, "your muse, on duty", font(46, rounded=True), (232, 238, 220))
+    else:
+        centered(LX + LW / 2, py + ph * 0.24, "S", font(360, rounded=True), CREAM)
+        centered(LX + LW / 2, py + ph * 0.60, "SECUNDO", font(84, rounded=True), CREAM)
+        centered(LX + LW / 2, py + ph * 0.60 + 118, "your muse, on duty", font(46, rounded=True), (232, 238, 220))
+    if recipe:
+        # ----- RECIPE MODE: left + center merge into one card -----
+        X0 = MX
+        WD = MW + GAP + RW
+        BURG_T = (116, 44, 52)
+        BURG_B = (72, 25, 33)
+        GOLD = (240, 205, 150)
+        panel(X0, M, WD, H - 2 * M, BURG_T, BURG_B, radius=48,
+              grad=(0.0, 1.0))
+        bubbles(X0, M, [(WD - 110, 74, 26), (WD - 52, 130, 16),
+                        (WD - 70, (H - 2 * M) - 64, 20)])
+        ix = X0 + 64
+        f_dt = font(140, rounded=True)
+        text(ix, M + 40, "DINNER TIME", f_dt, CREAM)
+        dish = "Skillet Turkey Meatballs"
+        tx2 = ix + int(d.textlength("DINNER TIME", font=f_dt)) + 44
+        text(tx2, M + 76, dish,
+             fit(dish, 100, X0 + WD - 64 - tx2, rounded=True),
+             (240, 244, 232))
+        rsub = "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
+        text(ix, M + 212, rsub,
+             fit(rsub, 62, WD - 128, rounded=True, bold=False,
+                 weight="thin"),
+             (240, 244, 232))
+        text(ix, M + 326, "INGREDIENTS", font(54, rounded=True),
+             (238, 243, 228))
+        ings = ["Ground turkey, 1 lb of the 2", "Panko, half a cup",
+                "Egg, 1, beaten", "Italian seasoning, 1 tsp",
+                "Garlic, 2 cloves, minced",
+                "Compound garlic butter, 2 tbsp",
+                "Frozen broccoli, the 12 oz bag",
+                "Mozzarella balls, the last of them",
+                "Olive oil, for the pan", "Salt & pepper, to taste"]
+        iy = M + 408
+        for ing in ings:
+            leaf(ix + 6, iy + 36, 44, CREAM)
+            text(ix + 66, iy, ing,
+                 fit(ing, 66, 940, rounded=True, bold=False),
+                 (240, 244, 232))
+            iy += 106
+        sx = X0 + 1080
+        text(sx, M + 326, "THE METHOD", font(54, rounded=True),
+             (238, 243, 228))
+        steps = [(1040, "5:20", "Mix turkey, panko, egg, Italian seasoning, garlic and salt until just combined."),
+                 (1048, "5:28", "Roll 16 meatballs, golf-ball size. Damp hands keep the mix from sticking."),
+                 (1056, "5:36", "Sear in olive oil over medium-high, turning, until browned all over, 8 to 10 minutes."),
+                 (1066, "5:46", "Drop the heat, add the garlic butter, and baste until they hit 165°F inside."),
+                 (1072, "5:52", "Steam the broccoli while the meatballs rest — bright green, still with bite."),
+                 (1080, "6:00", "Plate it up. Mozzarella dots on top if you're feeling fancy.")]
+        now_min = now.hour * 60 + now.minute
+        cur = -1
+        for i, (mins, _t, _x) in enumerate(steps):
+            if now_min >= mins:
+                cur = i
+        f_step = font(62, rounded=True, bold=False)
+        f_num = font(58, rounded=True)
+        sy = M + 392
+        for i, (mins, tstr, txt) in enumerate(steps):
+            if i == cur:
+                d.rounded_rectangle(
+                    [sx - 28, sy - 16, X0 + WD - 40, sy + 192], radius=28,
+                    fill=lerp(BURG_B, (10, 4, 6), 0.5),
+                    outline=lerp(BURG_B, CREAM, 0.3), width=2)
+            cx, cy = sx + 46, sy + 46
+            d.ellipse([cx - 46, cy - 46, cx + 46, cy + 46], fill=(233, 220, 196))
+            # ink-center the numeral in its badge (a hardcoded offset
+            # left the numbers visibly off-center -- Boss, 2026-11-29)
+            nb = d.textbbox((0, 0), str(i + 1), font=f_num)
+            d.text((cx - (nb[0] + nb[2]) / 2, cy - (nb[1] + nb[3]) / 2),
+                   str(i + 1), font=f_num, fill=(110, 38, 46))
+            # the step time is a label, not the headline: it stays
+            # small so the step text itself carries the row
+            text(sx + 118, sy + 6, tstr, font(48, rounded=True),
+                 GOLD)
+            words = txt.split()
+            lines, cur_l = [], ""
+            for w_ in words:
+                t2 = (cur_l + " " + w_).strip()
+                if d.textlength(t2, font=f_step) <= (X0 + WD - 64) - (sx + 118) or not cur_l:
+                    cur_l = t2
+                else:
+                    lines.append(cur_l)
+                    cur_l = w_
+            if cur_l:
+                lines.append(cur_l)
+            ly2 = sy + 66
+            for ln in lines[:2]:
+                text(sx + 118, ly2, ln, f_step, (240, 244, 232))
+                ly2 += 74
+            sy += 230
+        ty = H - M - 274
+        plan = [("5:20", "Mix & roll"), ("5:36", "Sear"),
+                ("5:46", "Garlic butter"), ("6:00", "Plate it up")]
+        ly3 = ty + 148
+        d.line([ix + 70, ly3, X0 + WD - 134, ly3],
+               fill=lerp(BURG_B, CREAM, 0.5), width=4)
+        for i, (tstr, lab) in enumerate(plan):
+            px = ix + 70 + int((WD - 268) * i / (len(plan) - 1))
+            d.ellipse([px - 17, ly3 - 17, px + 17, ly3 + 17], fill=CREAM)
+            centered(px, ly3 - 112, tstr, font(68, rounded=True),
+                     GOLD)
+            f_lab = fit(lab, 58, 560, rounded=True, bold=False)
+            lw_ = d.textlength(lab, font=f_lab)
+            if i == 0:
+                text(ix + 60, ly3 + 32, lab, f_lab, (240, 244, 232))
+            elif i == len(plan) - 1:
+                text(int(X0 + WD - 134 - lw_), ly3 + 32, lab, f_lab,
+                     (240, 244, 232))
+            else:
+                centered(px, ly3 + 32, lab, f_lab, (240, 244, 232))
+    else:
+        panel(MX, M, MW, H - 2 * M, PANEL_T, PANEL_B, radius=48)
+        leaf(MX + 56, M + 84, 54, SAGE_DEEP)
+        text(MX + 128, M + 44, "THE DAY", font(T_H2, rounded=True), SAGE_DEEP)
+        text(MX + 56, M + 122, "Saturday \u2014 Leftovers & recovery",
+             fit("Saturday \u2014 Leftovers & recovery", T_TITLE, MW - 112, rounded=True), INK)
+        d.line([MX + 56, M + 222, MX + MW - 56, M + 222], fill=LINE, width=4)
+        d.line([MX + 56, M + 234, MX + MW - 56, M + 234], fill=LINE, width=2)
+        y = M + 272
+        # the highlight follows the listed times: it sits on the
+        # most recent slot that has started, or on the first timed
+        # slot before anything has started; anytime rows never light
+        now_min = now.hour * 60 + now.minute
+        hl = -1
+        first_timed = -1
+        for i, (t, _t2, _n2) in enumerate(SCHEDULE):
+            if not t:
+                continue
+            if first_timed < 0:
+                first_timed = i
+            hh, mm = t.replace(" AM", "").replace(" PM", "").split(":")
+            mins = (int(hh) % 12) * 60 + int(mm) \
+                + (720 if t.endswith("PM") else 0)
+            if now_min >= mins:
+                hl = i
+        if hl < 0:
+            hl = first_timed
+        for i, (t, title, note) in enumerate(SCHEDULE):
+            rh = 196
+            if i == hl:
+                panel(MX + 28, y - 16, MW - 56, rh, PANEL_DEEP, HL_B,
+                      radius=30, sheen=True)
+                d.rounded_rectangle([MX + 28, y - 16, MX + 40, y - 16 + rh],
+                                    radius=6, fill=OLIVE)
+            d.rounded_rectangle([MX + 56, y + 49, MX + 356, y + 115], radius=33,
+                                fill=PANEL_DEEP if i != hl else PILL_HL,
+                                outline=LINE, width=2)
+            if t:
+                f_t, s_t, c_t = font(48, rounded=True), t, SAGE_DEEP
+            else:
+                f_t, s_t, c_t = font(34, rounded=True), "ANYTIME", SOFT
+            bb = d.textbbox((0, 0), s_t, font=f_t)
+            d.text((MX + 206 - (bb[0] + bb[2]) / 2,
+                    y + 82 - (bb[1] + bb[3]) / 2),
+                   s_t, font=f_t, fill=c_t)
+            text(MX + 392, y + 26, title,
+                 fit(title, T_TITLE, MW - 448, rounded=True), INK)
+            text(MX + 392, y + 104, note,
+                 fit(note, T_BODY, MW - 448, rounded=False, bold=False), SOFT)
+            y += rh
+        ry = M
+        pan = pantry_alerts()
+        has_pan = bool(pan and (pan.get("use_soon") or pan.get("meal_flags")
+                                or pan.get("forgotten")))
+        gh = 820 if has_pan else 1040
+        # one continuous gradient down the whole right column, so the two
+        # sage boxes read as a single column of green, not two restarts
+        colf = lambda yy: (yy - M) / (H - 2 * M)
+        panel(RX, ry, RW, gh, SAGE_T, SAGE_B, radius=48,
+              grad=(colf(ry), colf(ry + gh)))
+        bubbles(RX, ry, [(RW - 110, 74, 26), (RW - 52, 130, 16),
+                         (RW - 70, gh - 64, 20)])
+        leaf(RX + 56, ry + 84, 54, SAGE_DEEP)
+        text(RX + 128, ry + 44, "RIGHT NOW", font(T_H2, rounded=True),
+             (238, 243, 228))
+        label, head, lines, next_up = now_block(now.hour)
+        text(RX + 56, ry + 170, label, font(T_SMALL, rounded=True), (238, 243, 228))
+        text(RX + 56, ry + 234, head, font(T_H1, rounded=True), CREAM)
+        # one size for the whole block: fit the longest line once, so
+        # sibling lines never render at mismatched sizes
+        ls = 54
+        while ls > 40 and any(d.textlength(ln, font=font(ls, rounded=True, bold=False)) > RW - 112 for ln in lines):
+            ls -= 2
+        f_lines = font(ls, rounded=True, bold=False)
+        ly = ry + 384
+        for ln in lines:
+            text(RX + 56, ly, ln, f_lines, (240, 244, 232))
+            ly += int(ls * 1.55)
+        plines = []
+        if has_pan:
+            for fl in (pan.get("meal_flags") or [])[:2]:
+                plines.append((f"{fl['when']}: {fl['item']} is "
+                               f"{fl['status']}", (240, 205, 150)))
+            us = pan.get("use_soon") or []
+            if us:
+                ed = us[0].get("exp_date") or ""
+                try:
+                    edt = datetime.strptime(ed, "%Y-%m-%d").date()
+                    tdy = datetime.now().date()
+                    if edt < tdy:
+                        desc = " — past its date"
+                    elif edt == tdy:
+                        desc = " — today"
+                    else:
+                        desc = " — by " + edt.strftime("%b ") + str(edt.day)
+                except Exception:
+                    desc = ""
+                s = "Use soon: " + us[0]["item"] + desc
+                if len(us) > 1:
+                    s += f" +{len(us) - 1} more"
+                plines.append((s, (240, 205, 150)))
+            fo = pan.get("forgotten")
+            if fo:
+                f54 = font(54, rounded=True, bold=False)
+                whole = (f"Forgotten: {fo['item']} — "
+                         f"{fo['location'].lower()} · "
+                         f"{fo['days']} days untouched")
+                if d.textlength(whole, font=f54) <= RW - 112:
+                    plines.append((whole, (240, 244, 232)))
+                else:
+                    plines.append((f"Forgotten: {fo['item']}",
+                                   (240, 244, 232)))
+                    plines.append((f"{fo['location'].lower()} · "
+                                   f"{fo['days']} days untouched",
+                                   (240, 244, 232)))
+        ry += gh + 36
+        dh = 700 if has_pan else H - M - ry
+        panel(RX, ry, RW, dh, SAGE_T, SAGE_B, radius=48,
+              grad=(colf(ry), colf(ry + dh)))
+        bubbles(RX, ry, [(RW - 90, dh - 80, 24), (66, 84, 18)])
+        text(RX + 56, ry + 40, "TONIGHT'S DINNER", font(T_SMALL, rounded=True), (238, 243, 228))
+        text(RX + 56, ry + 104, "Leftovers, plated", font(T_H1, rounded=True), CREAM)
+        menu = ["Turkey & gravy, reheated", "Mashed potatoes, encore", "Broccoli, fresh-steamed"]
+        my = ry + 226
+        for mitem in menu:
+            leaf(RX + 62, my + 32, 40, CREAM)
+            text(RX + 124, my, mitem, font(58, rounded=True), (240, 244, 232))
+            my += 80
+        d.line([RX + 56, ry + 506, RX + RW - 56, ry + 506],
+               fill=lerp(SAGE_B, CREAM, 0.35), width=3)
+        strip = "Reheat 5:45 \u00b7 plate 6:00 \u00b7 zero heroics"
+        text(RX + 56, ry + 540, strip,
+             fit(strip, T_BODY, RW - 112, rounded=True, bold=False), (240, 244, 232))
+        serves = "Serves about 6:00 PM \u2014 the no-cooking edition"
+        f_sv = fit(serves, T_BODY, RW - 112, rounded=True, bold=False)
+        text(RX + 56, ry + dh - 96, serves, f_sv, (232, 238, 220))
+        if has_pan:
+            ry += dh + 36
+            ph = H - M - ry
+            panel(RX, ry, RW, ph, SAGE_T, SAGE_B, radius=48,
+                  grad=(colf(ry), colf(ry + ph)))
+            bubbles(RX, ry, [(RW - 90, ph - 80, 24), (66, 84, 18)])
+            leaf(RX + 56, ry + 80, 48, SAGE_DEEP)
+            text(RX + 124, ry + 40, "PANTRY \u2014 NEEDS A LOOK",
+                 font(42, rounded=True), (238, 243, 228))
+            py_ = ry + 136
+            for s, c in plines[:3]:
+                text(RX + 56, py_, s,
+                     fit(s, 54, RW - 112, rounded=True, bold=False), c)
+                py_ += 70
+    avail, temp = vitals()
+    vt = "musepi \u00b7 main board v0.4"
+    if avail: vt += f" \u00b7 memory available {avail} MB"
+    if temp: vt += f" \u00b7 cpu {temp:.0f}\u00b0C"
+    fw = font(32, rounded=True)
+    centered(W / 2, H - 76, vt, fw, SOFT)
+    img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
+    img.save(OUT)
+    return OUT
+
+def sway_env():
+    env = dict(os.environ)
+    for d in XDG_DIRS:
+        socks = glob.glob(os.path.join(d, "sway-ipc.*.sock"))
+        if socks:
+            env["XDG_RUNTIME_DIR"] = d
+            env["SWAYSOCK"] = socks[0]
+            break
+    else:
+        env["XDG_RUNTIME_DIR"] = XDG_DIRS[0]
+    env.setdefault("WAYLAND_DISPLAY", "wayland-1")
+    return env
+
+def show():
+    env = sway_env()
+    subprocess.run(["swaymsg", "workspace", "1"], env=env, capture_output=True)
+    subprocess.Popen(["swaybg", "-i", OUT, "-m", "fill"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+if __name__ == "__main__":
+    th = "auto"
+    if "--theme" in sys.argv:
+        th = sys.argv[sys.argv.index("--theme") + 1]
+    rc = None
+    if "--recipe" in sys.argv:
+        rc = sys.argv[sys.argv.index("--recipe") + 1] == "on"
+    pg = None
+    if "--page" in sys.argv:
+        pg = sys.argv[sys.argv.index("--page") + 1]
+    print("rendered (%s):" % th, render(theme=th, recipe=rc, page=pg))
+    if "--show" in sys.argv: show()
