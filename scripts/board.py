@@ -1118,7 +1118,11 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             t_ = ii
             b_ = tag_h - 1 - ii
             r_ = plate_w - 1 - ii
-            l_ = 57
+            # the runs carry on left, THROUGH behind the tag, so
+            # where the tag's rounded corner curves away the
+            # lines show through the notch instead of cutting
+            # off short of it (Boss, 2026-11-30)
+            l_ = 6
             pdg.line([l_, t_, r_ - rr, t_], fill=col, width=wd_)
             pdg.arc([r_ - 2 * rr, t_, r_, t_ + 2 * rr], start=-90,
                     end=0, fill=col, width=wd_)
@@ -1282,7 +1286,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         shown = steps[first:first + PER]
         f_step = font(68, rounded=True, bold=False)
         f_num = font(58, rounded=True)
-        sy = M + 362
+        sy = M + 372
         for j, (mins, tstr, txt) in enumerate(shown):
             words = txt.split()
             lines, cur_l = [], ""
@@ -1307,7 +1311,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                     tb = max(tb, ly_m + d.textbbox((0, 0), ln,
                                                    font=f_step)[3])
                     ly_m += 74
-                pb = min(tb + 20, sy + 232, M + 1752)
+                pb = min(tb + 20, sy + 206, M + 1752)
                 d.rounded_rectangle(
                     [sx - 28, sy - 16, X0 + WD - 40, pb], radius=28,
                     fill=lerp(BURG_B, (10, 4, 6), 0.5),
