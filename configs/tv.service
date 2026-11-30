@@ -1,0 +1,15 @@
+[Unit]
+Description=MusePi TV mirror (board.png to HDMI framebuffer)
+After=boardd.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/technick/board
+ExecStart=/usr/bin/python3 /home/technick/board/tv.py --watch
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:/home/technick/board/tv.log
+StandardError=append:/home/technick/board/tv.log
+
+[Install]
+WantedBy=default.target
