@@ -1167,10 +1167,15 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         f_dish = fit(dish, 126, WD - tag_w - 120, rounded=True)
         dish_w = int(d.textlength(dish, font=f_dish))
         dish_bb = d.textbbox((0, 0), dish, font=f_dish)
-        # dish title centered in the sage segment, baseline
-        # aligned with the tag's DINNER TIME
+        # dish title centered in the sage segment, BASELINE
+        # aligned with the tag's DINNER TIME. It used to align
+        # ink bottoms, which floated the baseline up by the
+        # depth of any descender or comma in the title (the
+        # Teriyaki 'y' cost 23px -- Boss, 2026-11-30)
+        dish_y = (M + 30 - dt_bb[1]) + f_dt.getmetrics()[0] \
+            - f_dish.getmetrics()[0]
         text(X0 + tag_w + (WD - tag_w - dish_w) / 2 - dish_bb[0],
-             ink_bot - dish_bb[3], dish, f_dish, (240, 244, 232))
+             dish_y, dish, f_dish, (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
         f_sub = fit(rsub, 70, WD - 128, rounded=True, bold=False,
                     weight="thin")
@@ -1329,26 +1334,13 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         ly3 = ty + 148
         d.line([ix + 70, ly3, X0 + WD - 134, ly3],
                fill=lerp(BURG_B, CREAM, 0.5), width=4)
-        for i, (tstr, lab) in enumerate(plan):
-            px = ix + 70 + int((WD - 268) * i / (len(plan) - 1))
-            d.ellipse([px - 17, ly3 - 17, px + 17, ly3 + 17], fill=CREAM)
-            centered(px, ly3 - 112, tstr, font(68, rounded=True),
-                     GOLD)
-            f_lab = fit(lab, 62, 560, rounded=True, bold=False)
-            lw_ = d.textlength(lab, font=f_lab)
-            if i == 0:
-                text(ix + 60, ly3 + 32, lab, f_lab, (240, 244, 232))
-            elif i == len(plan) - 1:
-                text(int(X0 + WD - 134 - lw_), ly3 + 32, lab, f_lab,
-                     (240, 244, 232))
-            else:
-                centered(px, ly3 + 32, lab, f_lab, (240, 244, 232))
+        # when the steps paginate, the plan point where the
+        # next round appears keeps its dot like every other
+        # point -- it just carries a brown dot at its center
+        # (Boss, 2026-11-30)
+        fi = None
         if len(steps) > PER:
-            # a little gold pill on the timeline marks when the
-            # next round of steps appears (Boss, 2026-11-30):
-            # it sits on the plan point nearest step 7's start
             flip_s = steps[PER][1]
-            fi = None
             for i, (tstr, _l) in enumerate(plan):
                 if tstr == flip_s:
                     fi = i
@@ -1363,21 +1355,23 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                     if _pm(tstr) >= _pm(flip_s):
                         fi = i
                         break
-            fpx = ix + 70 + int((WD - 268) * fi / (len(plan) - 1))
-            f_pill = font(34, rounded=True)
-            cap = "7-12"
-            tw = d.textlength(cap, font=f_pill)
-            gw = tw + 44
-            d.rounded_rectangle([fpx - gw / 2, ly3 - 23,
-                                 fpx + gw / 2, ly3 + 23],
-                                radius=23, fill=GOLD)
-            bb = d.textbbox((0, 0), cap, font=f_pill)
-            d.text((fpx - gw / 2 + 13 - bb[0],
-                    ly3 - (bb[1] + bb[3]) / 2),
-                   cap, font=f_pill, fill=(110, 38, 46))
-            d.polygon([fpx + gw / 2 - 24, ly3 - 8,
-                       fpx + gw / 2 - 24, ly3 + 8,
-                       fpx + gw / 2 - 12, ly3], fill=(110, 38, 46))
+        for i, (tstr, lab) in enumerate(plan):
+            px = ix + 70 + int((WD - 268) * i / (len(plan) - 1))
+            d.ellipse([px - 17, ly3 - 17, px + 17, ly3 + 17], fill=CREAM)
+            if i == fi:
+                d.ellipse([px - 8, ly3 - 8, px + 8, ly3 + 8],
+                          fill=(92, 52, 36))
+            centered(px, ly3 - 112, tstr, font(68, rounded=True),
+                     GOLD)
+            f_lab = fit(lab, 62, 560, rounded=True, bold=False)
+            lw_ = d.textlength(lab, font=f_lab)
+            if i == 0:
+                text(ix + 60, ly3 + 32, lab, f_lab, (240, 244, 232))
+            elif i == len(plan) - 1:
+                text(int(X0 + WD - 134 - lw_), ly3 + 32, lab, f_lab,
+                     (240, 244, 232))
+            else:
+                centered(px, ly3 + 32, lab, f_lab, (240, 244, 232))
     else:
         panel(MX, M, MW, H - 2 * M, PANEL_T, PANEL_B, radius=48)
         leaf(MX + 56, M + 84, 54, SAGE_DEEP)
