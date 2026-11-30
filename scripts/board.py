@@ -1192,8 +1192,11 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 "Frozen broccoli, the 12 oz bag",
                 "Mozzarella balls, the last of them",
                 "Olive oil, for the pan", "Salt & pepper, to taste"]
-        iy = M + 388
-        f_loc = font(36, rounded=True)
+        # the column auto-scales (Boss, 2026-11-30): a recipe
+        # carrying more ingredients than fit at full size steps
+        # the type down until the last row's ink clears the
+        # timeline -- floor 54px, still readable across a room
+        parsed = []
         for ing in ings:
             if isinstance(ing, (list, tuple)):
                 name = ing[0]
@@ -1207,34 +1210,48 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             title, det = name, None
             if ", " in name:
                 title, det = name.split(", ", 1)
-            leaf(ix + 6, iy + 36, 44, CREAM)
+            parsed.append((title, det, loc))
+        T_SIZE, D_SIZE = 84, 54
+        while T_SIZE > 54 and parsed:
+            rd_ = T_SIZE + D_SIZE + 14
+            rp_ = T_SIZE + 24
+            adv = [rd_ if det else rp_ for _t, det, _l in parsed]
+            ext = (T_SIZE + 4 + D_SIZE) if parsed[-1][1] else T_SIZE
+            if 388 + sum(adv) - adv[-1] + ext <= 1752:
+                break
+            T_SIZE -= 6
+            D_SIZE = int(T_SIZE * 0.64)
+        row_d = T_SIZE + D_SIZE + 14
+        row_p = T_SIZE + 24
+        iy = M + 388
+        f_loc = font(max(30, int(T_SIZE * 0.43)), rounded=True)
+        pill_r = max(19, int(T_SIZE * 0.29))
+        for title, det, loc in parsed:
+            leaf(ix + 6, iy + 36 - (84 - T_SIZE), 44, CREAM)
             pw = (d.textlength(loc, font=f_loc) + 36) if loc else 0
-            f_ing = fit(title, 84, 960 - (pw + 16 if pw else 0),
+            f_ing = fit(title, T_SIZE, 960 - (pw + 16 if pw else 0),
                         rounded=True, bold=False)
             text(ix + 66, iy, title, f_ing, (240, 244, 232))
             if loc:
                 # the location rides in a pill after the title,
-                # a little smaller than the title itself
+                # ink-centered on the title (Boss, 2026-11-29)
                 px0 = ix + 66 + d.textlength(title, font=f_ing) + 16
-                # the pill rides on the title's own ink center,
-                # not the line box -- otherwise it floats high
-                # like a superscript (Boss, 2026-11-29)
                 tbb = d.textbbox((0, 0), title, font=f_ing)
                 cy = iy + (tbb[1] + tbb[3]) / 2
-                d.rounded_rectangle([px0, cy - 24, px0 + pw, cy + 24],
-                                    radius=24,
+                d.rounded_rectangle([px0, cy - pill_r, px0 + pw,
+                                     cy + pill_r], radius=pill_r,
                                     fill=location_color(loc))
                 lb = d.textbbox((0, 0), loc, font=f_loc)
                 text(px0 + pw / 2 - (lb[0] + lb[2]) / 2,
                      cy - (lb[1] + lb[3]) / 2,
                      loc, f_loc, (240, 244, 232))
             if det:
-                text(ix + 102, iy + 88, det,
-                     fit(det, 54, 900, rounded=True, bold=False),
+                text(ix + 102, iy + T_SIZE + 4, det,
+                     fit(det, D_SIZE, 900, rounded=True, bold=False),
                      (224, 216, 196))
-                iy += 152
+                iy += row_d
             else:
-                iy += 108
+                iy += row_p
         sx = X0 + 1080
         text(sx, M + 278, "THE METHOD", font(68, rounded=True),
              (238, 243, 228))
@@ -1244,15 +1261,24 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                  (1066, "5:46", "Drop the heat, add the garlic butter, and baste until they hit 165°F inside."),
                  (1072, "5:52", "Steam the broccoli while the meatballs rest — bright green, still with bite."),
                  (1080, "6:00", "Plate it up. Mozzarella dots on top if you're feeling fancy.")]
+        steps = steps[:12]
         now_min = now.hour * 60 + now.minute
         cur = -1
         for i, (mins, _t, _x) in enumerate(steps):
             if now_min >= mins:
                 cur = i
+        # rounds of six, synced to the cooking timeline
+        # (Boss, 2026-11-30): the round on show holds the
+        # current step -- when step 6 is expected complete and
+        # step 7's time arrives, the board flips to 7-12 alone
+        PER = 6
+        page = max(cur, 0) // PER if len(steps) > PER else 0
+        first = page * PER
+        shown = steps[first:first + PER]
         f_step = font(68, rounded=True, bold=False)
         f_num = font(58, rounded=True)
         sy = M + 362
-        for i, (mins, tstr, txt) in enumerate(steps):
+        for j, (mins, tstr, txt) in enumerate(shown):
             words = txt.split()
             lines, cur_l = [], ""
             for w_ in words:
@@ -1264,7 +1290,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                     cur_l = w_
             if cur_l:
                 lines.append(cur_l)
-            if i == cur:
+            if first + j == cur:
                 # the plate HUGS the text: its bottom is the wrapped
                 # block's measured ink bottom + pad, never a fixed
                 # height (the fixed sy+192 plate sliced through the
@@ -1285,9 +1311,9 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             d.ellipse([cx - 46, cy - 46, cx + 46, cy + 46], fill=(233, 220, 196))
             # ink-center the numeral in its badge (a hardcoded offset
             # left the numbers visibly off-center -- Boss, 2026-11-29)
-            nb = d.textbbox((0, 0), str(i + 1), font=f_num)
+            nb = d.textbbox((0, 0), str(first + j + 1), font=f_num)
             d.text((cx - (nb[0] + nb[2]) / 2, cy - (nb[1] + nb[3]) / 2),
-                   str(i + 1), font=f_num, fill=(110, 38, 46))
+                   str(first + j + 1), font=f_num, fill=(110, 38, 46))
             # the step time is a label, not the headline: it stays
             # small so the step text itself carries the row
             text(sx + 118, sy + 2, tstr, font(56, rounded=True),
@@ -1317,6 +1343,41 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                      (240, 244, 232))
             else:
                 centered(px, ly3 + 32, lab, f_lab, (240, 244, 232))
+        if len(steps) > PER:
+            # a little gold pill on the timeline marks when the
+            # next round of steps appears (Boss, 2026-11-30):
+            # it sits on the plan point nearest step 7's start
+            flip_s = steps[PER][1]
+            fi = None
+            for i, (tstr, _l) in enumerate(plan):
+                if tstr == flip_s:
+                    fi = i
+                    break
+            if fi is None:
+                def _pm(s):
+                    hh, mm = s.split(":")
+                    return (int(hh) % 12) * 60 + int(mm)
+
+                fi = len(plan) - 1
+                for i, (tstr, _l) in enumerate(plan):
+                    if _pm(tstr) >= _pm(flip_s):
+                        fi = i
+                        break
+            fpx = ix + 70 + int((WD - 268) * fi / (len(plan) - 1))
+            f_pill = font(34, rounded=True)
+            cap = "7-12"
+            tw = d.textlength(cap, font=f_pill)
+            gw = tw + 44
+            d.rounded_rectangle([fpx - gw / 2, ly3 - 23,
+                                 fpx + gw / 2, ly3 + 23],
+                                radius=23, fill=GOLD)
+            bb = d.textbbox((0, 0), cap, font=f_pill)
+            d.text((fpx - gw / 2 + 13 - bb[0],
+                    ly3 - (bb[1] + bb[3]) / 2),
+                   cap, font=f_pill, fill=(110, 38, 46))
+            d.polygon([fpx + gw / 2 - 24, ly3 - 8,
+                       fpx + gw / 2 - 24, ly3 + 8,
+                       fpx + gw / 2 - 12, ly3], fill=(110, 38, 46))
     else:
         panel(MX, M, MW, H - 2 * M, PANEL_T, PANEL_B, radius=48)
         leaf(MX + 56, M + 84, 54, SAGE_DEEP)
