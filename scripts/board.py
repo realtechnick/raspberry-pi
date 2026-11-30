@@ -593,6 +593,71 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             d.rounded_rectangle([x, y, x + w - 1, y + h - 1], radius=radius,
                                 outline=outline, width=owidth)
 
+    def leather_panel(x, y, w, h, radius=48):
+        """Aged leather backing (Boss, 2026-11-29: lean into the
+        skeuomorphism -- leather with a patina). Value-noise
+        mottling and fine grain in a half-scale texture tile,
+        patina = darkened edges + a worn lighter center where
+        hands would rub, then a crisp grain pass at full size."""
+        from PIL import ImageChops
+        import random as _random
+        base = (124, 85, 57) if theme == "dark" else (160, 118, 82)
+        deep = (94, 61, 38) if theme == "dark" else (124, 86, 54)
+        pad = 44
+        sh = Image.new("RGBA", ((w + pad * 2) // 2, (h + pad * 2) // 2),
+                       (0, 0, 0, 0))
+        shd = ImageDraw.Draw(sh)
+        shd.rounded_rectangle([pad // 2, pad // 2 + 5, pad // 2 + w // 2,
+                               pad // 2 + 5 + h // 2], radius=radius // 2,
+                              fill=SHADOWC)
+        sh = sh.filter(ImageFilter.GaussianBlur(9)).resize(
+            (w + pad * 2, h + pad * 2), Image.BICUBIC)
+        img.paste(sh, (x - pad, y - pad + 4), sh)
+        tw, th = w // 2, h // 2
+        rng = _random.Random(41)
+        gx, gy = 22, 17
+        grid = [[rng.random() for _ in range(gx + 1)]
+                for _ in range(gy + 1)]
+        tile = Image.new("RGB", (tw, th))
+        tp = tile.load()
+        for yy in range(th):
+            v = yy / max(1, th - 1)
+            fy = v * gy
+            j = min(gy - 1, int(fy))
+            ty = fy - j
+            for xx in range(tw):
+                u = xx / max(1, tw - 1)
+                fx = u * gx
+                i = min(gx - 1, int(fx))
+                tx = fx - i
+                n = ((grid[j][i] * (1 - tx) + grid[j][i + 1] * tx)
+                     * (1 - ty)
+                     + (grid[j + 1][i] * (1 - tx)
+                        + grid[j + 1][i + 1] * tx) * ty)
+                e = min(u, 1 - u, v, 1 - v) / 0.16
+                e = max(0.0, min(1.0, e))
+                edge = 0.80 + 0.20 * (e * e * (3 - 2 * e))
+                du, dv = u - 0.5, v - 0.44
+                wear = max(0.0, 1.0 - (du * du + dv * dv) / 0.11)
+                f = (edge * (0.90 + 0.20 * n) * (1 + 0.20 * wear * wear)
+                     * (1 + 0.06 * (1 - (u * 0.6 + v * 0.4))))
+                g = rng.randint(-5, 5)
+                tp[xx, yy] = tuple(
+                    max(0, min(255, int((base[k] + (deep[k] - base[k])
+                                         * (v * 0.35)) * f) + g))
+                    for k in range(3))
+        tile = tile.resize((w, h), Image.BICUBIC)
+        noise = Image.effect_noise((w, h), 30).convert("RGB").point(
+            lambda q: 110 + (q - 128) // 4)
+        tile = ImageChops.multiply(tile, noise)
+        tile = tile.convert("RGBA")
+        mask = Image.new("L", (w, h), 0)
+        md = ImageDraw.Draw(mask)
+        md.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius,
+                             fill=255)
+        tile.putalpha(mask)
+        img.paste(tile, (x, y), tile)
+
     def bubbles(x, y, spots):
         for bx, by, r in spots:
             do.ellipse([x + bx - r, y + by - r, x + bx + r, y + by + r],
@@ -864,26 +929,81 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         text(LX + 46, wy + 224, "Weather unavailable", font(50), SOFT)
 
     # ---------- LEFT: portrait ----------
+    # Leather backing, photo stitched on (Boss, 2026-11-29).
     py = wy + 300 + 46
     ph = H - M - py
-    panel(LX, py, LW, ph, SAGE_T, SAGE_B, radius=48)
-    stitched(LX, py, LW, ph)
-    bubbles(LX, py, [(86, ph - 120, 30), (150, ph - 66, 18),
-                     (LW - 96, 120, 22),
-                     (58, 700, 14), (46, 556, 20), (68, 416, 12),
-                     (42, 292, 16), (120, 92, 12), (172, 58, 9),
-                     (750, 300, 14), (764, 472, 20), (740, 644, 12),
-                     (758, 806, 16), (238, 952, 12), (592, 992, 14),
-                     (644, 928, 10)])
+    THREAD = (224, 198, 154)
+    leather_panel(LX, py, LW, ph)
+    stitched(LX, py, LW, ph, inset=30, color=THREAD)
     av = None
     try:
-        av = Image.open(os.path.join(HOME, "board", "avatar_" + ("night" if theme == "dark" else "day") + ".webp")).convert("RGBA")
+        av = Image.open(os.path.join(
+            HOME, "board",
+            "avatar_photo_" + ("night" if theme == "dark" else "day")
+            + ".webp")).convert("RGB")
     except Exception:
         av = None
     if av is not None:
-        img.paste(av, (LX + 40, py + 40), av)
-        centered(LX + LW / 2, py + 876, "SECUNDO", font(84, rounded=True), CREAM)
-        centered(LX + LW / 2, py + 876 + 116, "your muse, on duty", font(46, rounded=True), (232, 238, 220))
+        # the photo print: cream border, its stitch ring drawn on
+        # the same transparent canvas so the whole keepsake tilts
+        # together by a degree and a bit
+        bw_ = 16
+        ow_, oh_ = av.width + bw_ * 2, av.height + bw_ * 2
+        mg = 44
+        cv = Image.new("RGBA", (ow_ + mg * 2, oh_ + mg * 2), (0, 0, 0, 0))
+        cvd = ImageDraw.Draw(cv)
+        cvd.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                      fill=(240, 234, 218, 255))
+        cv.paste(av, (mg + bw_, mg + bw_))
+        sx0, sy0 = mg - 24, mg - 24
+        sx1, sy1 = mg + ow_ + 24, mg + oh_ + 24
+        dash, gap = 26, 16
+        xx = sx0 + 30
+        while xx < sx1 - 30:
+            cvd.line([xx, sy0, min(xx + dash, sx1 - 30), sy0],
+                     fill=THREAD + (235,), width=5)
+            cvd.line([xx, sy1, min(xx + dash, sx1 - 30), sy1],
+                     fill=THREAD + (235,), width=5)
+            xx += dash + gap
+        yy = sy0 + 30
+        while yy < sy1 - 30:
+            cvd.line([sx0, yy, sx0, min(yy + dash, sy1 - 30)],
+                     fill=THREAD + (235,), width=5)
+            cvd.line([sx1, yy, sx1, min(yy + dash, sy1 - 30)],
+                     fill=THREAD + (235,), width=5)
+            yy += dash + gap
+        sh2 = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+        shd2 = ImageDraw.Draw(sh2)
+        shd2.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                       fill=(0, 0, 0, 165))
+        sh2 = sh2.filter(ImageFilter.GaussianBlur(16))
+        ang = 0.0
+        cvr = cv.rotate(ang, resample=Image.BICUBIC, expand=True)
+        shr = sh2.rotate(ang, resample=Image.BICUBIC, expand=True)
+        pcx, pcy = LX + LW / 2, py + 70 + oh_ / 2
+        img.paste(shr, (int(pcx - shr.width / 2 + 10),
+                        int(pcy - shr.height / 2 + 16)), shr)
+        img.paste(cvr, (int(pcx - cvr.width / 2),
+                        int(pcy - cvr.height / 2)), cvr)
+        # a smooth tooled nameplate recess first -- stamping
+        # over the grain is what made the name hard to read --
+        # then a crisp deboss: bright lip 2px below, near-black
+        # groove on top
+        plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
+        pd_ = ImageDraw.Draw(plate)
+        pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
+                              fill=(43, 26, 16, 96))
+        plate = plate.filter(ImageFilter.GaussianBlur(10))
+        img.paste(plate, (LX + 75, py + 838), plate)
+
+        def debossed(cxx, yy, s, f, dark, lite):
+            wtxt = d.textlength(s, font=f)
+            d.text((cxx - wtxt / 2, yy + 2), s, font=f, fill=lite)
+            d.text((cxx - wtxt / 2, yy), s, font=f, fill=dark)
+        debossed(LX + LW / 2, py + 866, "SECUNDO",
+                 font(84, rounded=True), (28, 17, 10), (224, 188, 132))
+        debossed(LX + LW / 2, py + 866 + 112, "your muse, on duty",
+                 font(46, rounded=True), (40, 25, 15), (206, 168, 114))
     else:
         centered(LX + LW / 2, py + ph * 0.24, "S", font(360, rounded=True), CREAM)
         centered(LX + LW / 2, py + ph * 0.60, "SECUNDO", font(84, rounded=True), CREAM)
