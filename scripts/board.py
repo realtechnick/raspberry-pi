@@ -1052,22 +1052,42 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         dt_bb = d.textbbox((0, 0), "DINNER TIME", font=f_dt)
         tag_w = 44 + dt_w + 56
         tag_h = 30 + (dt_bb[3] - dt_bb[1]) + 36
-        sh = Image.new("RGBA", (tag_w, tag_h), (0, 0, 0, 0))
-        ImageDraw.Draw(sh).rounded_rectangle(
-            [10, 12, tag_w - 2, tag_h - 2], radius=46,
-            fill=(0, 0, 0, 110))
-        sh = sh.filter(ImageFilter.GaussianBlur(8))
-        img.paste(sh, (X0, M), sh)
-        tag = Image.new("RGBA", (tag_w, tag_h), (0, 0, 0, 0))
-        tdg = ImageDraw.Draw(tag)
+        # the tag and the dish plate are ONE bar, stuck together
+        # corner to corner (Boss, 2026-11-29: the sliver of
+        # burgundy between them felt uncanny -- they should
+        # meet, with a nice solid sticking to mend them). Cream
+        # segment for the tag, sage for the plate, and the mend
+        # is an overlap: a soft shadow on the cream just left of
+        # the seam, the sage's edge line on the seam itself.
+        bar = Image.new("RGBA", (WD, tag_h), (0, 0, 0, 0))
+        bdg = ImageDraw.Draw(bar)
         for yy in range(0, tag_h, 4):
-            c = lerp((243, 235, 217), (229, 216, 191), yy / tag_h)
-            tdg.rectangle([0, yy, tag_w, yy + 4], fill=c + (255,))
-        tmask = Image.new("L", (tag_w, tag_h), 0)
-        ImageDraw.Draw(tmask).rounded_rectangle(
-            [0, 0, tag_w - 1, tag_h - 1], radius=46, fill=255)
-        tag.putalpha(tmask)
-        img.paste(tag, (X0, M), tag)
+            cc = lerp((243, 235, 217), (229, 216, 191), yy / tag_h)
+            bdg.rectangle([0, yy, tag_w, yy + 4], fill=cc + (255,))
+            cs = lerp((112, 130, 94), (86, 104, 70), yy / tag_h)
+            bdg.rectangle([tag_w, yy, WD, yy + 4],
+                          fill=cs + (255,))
+        sht = Image.new("RGBA", (16, tag_h), (0, 0, 0, 0))
+        shd2 = ImageDraw.Draw(sht)
+        for sx in range(16):
+            shd2.line([sx, 0, sx, tag_h],
+                      fill=(60, 40, 30, int(70 * (1 - sx / 16))))
+        bar.alpha_composite(sht, (tag_w - 16, 0))
+        bdg = ImageDraw.Draw(bar)
+        bdg.line([tag_w, 0, tag_w, tag_h], fill=(70, 84, 56, 255))
+        bmask = Image.new("L", bar.size, 0)
+        ImageDraw.Draw(bmask).rounded_rectangle(
+            [0, 0, WD - 1, tag_h - 1], radius=48, fill=255)
+        bar.putalpha(bmask)
+        img.paste(bar, (X0, M), bar)
+        # gold double rule framing the sage segment, inset from
+        # the seam as from every other edge
+        d.rounded_rectangle(
+            [X0 + tag_w + 14, M, X0 + WD - 1, M + tag_h - 1],
+            radius=40, outline=GOLD, width=5)
+        d.rounded_rectangle(
+            [X0 + tag_w + 23, M + 9, X0 + WD - 10, M + tag_h - 10],
+            radius=32, outline=(240, 244, 232), width=2)
         stitched(X0, M, tag_w, tag_h, inset=13,
                  color=(150, 84, 76))
         text(X0 + 44 - dt_bb[0], M + 30 - dt_bb[1], "DINNER TIME",
@@ -1075,41 +1095,13 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         ix = X0 + 64
         RD = recipe_data()
         dish = RD["dish"] if RD else "Skillet Turkey Meatballs"
-        tx2 = X0 + tag_w + 42
-        f_dish = fit(dish, 126, X0 + WD - 36 - 28 - tx2,
-                     rounded=True)
+        f_dish = fit(dish, 126, WD - tag_w - 120, rounded=True)
         dish_w = int(d.textlength(dish, font=f_dish))
         dish_bb = d.textbbox((0, 0), dish, font=f_dish)
-        # baseline-aligned with the DINNER TIME ink in the tag.
-        # Its plate matches the tag's height exactly and is
-        # filled sage, edged in a gold double rule (Boss,
-        # 2026-11-29: the ink-hugging frame looked cramped)
         ink_bot = M + 30 + (dt_bb[3] - dt_bb[1])
-        # the plate runs all the way to the card's right corner,
-        # mirroring the tag's placement in the left (Boss,
-        # 2026-11-29); radius 48 so its right corner follows the
-        # card's own curve
-        plate_x = tx2 - 30
-        plate_w = (X0 + WD) - plate_x
-        plate = Image.new("RGBA", (plate_w, tag_h), (0, 0, 0, 0))
-        pdg = ImageDraw.Draw(plate)
-        for yy in range(0, tag_h, 4):
-            c = lerp((112, 130, 94), (86, 104, 70), yy / tag_h)
-            pdg.rectangle([0, yy, plate_w, yy + 4],
-                          fill=c + (255,))
-        pmask = Image.new("L", plate.size, 0)
-        ImageDraw.Draw(pmask).rounded_rectangle(
-            [0, 0, plate_w - 1, tag_h - 1], radius=48, fill=255)
-        plate.putalpha(pmask)
-        img.paste(plate, (plate_x, M), plate)
-        d.rounded_rectangle(
-            [plate_x, M, X0 + WD - 1, M + tag_h - 1],
-            radius=40, outline=GOLD, width=5)
-        d.rounded_rectangle(
-            [plate_x + 9, M + 9, X0 + WD - 10, M + tag_h - 10],
-            radius=32, outline=(240, 244, 232), width=2)
-        # dish title centered in its plate (Boss, 2026-11-29)
-        text(plate_x + (plate_w - dish_w) / 2 - dish_bb[0],
+        # dish title centered in the sage segment, baseline
+        # aligned with the tag's DINNER TIME
+        text(X0 + tag_w + (WD - tag_w - dish_w) / 2 - dish_bb[0],
              ink_bot - dish_bb[3], dish, f_dish, (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
         text(ix, M + 212, rsub,
