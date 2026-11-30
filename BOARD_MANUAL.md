@@ -1,0 +1,457 @@
+# Musepi TV Board — Operation Manual
+
+*Living document. Written 2026-11-28 by Secundo, at Boss's request.
+Audience: Secundo day-to-day, and Maddy when she takes a driving shift.
+Update this file whenever the system's behavior changes — a stale manual
+is worse than none.*
+
+---
+
+## 1. What this system is
+
+`musepi` is a Raspberry Pi 4 (1GB RAM, Raspberry Pi OS Lite, Debian 13
+"Trixie") that renders a household information board as a picture and
+shows it as the desktop background of a sway session. There is no web
+app and no browser involved in the board itself: a Python script draws
+a PNG with PIL, and `swaybg` displays it.
+
+Display: **since 2026-11-29 the board lives on the physical TV** — an
+LG HDR 4K on the Pi's HDMI, driven directly by a sway "kiosk" session
+at **3840×2160 @ 30Hz in full 32-bit color** (see §5). The renderer
+draws at the full 3840×2160 canvas, 1:1 with the screen. VNC still
+works and now shows that same real screen (§6.1). History, so the old
+notes make sense: the board began in a *headless* sway session viewed
+only over VNC (2026-11-26), and for one evening was mirrored onto the
+TV by writing the picture into the console framebuffer (`tv.py` /
+`tv.service`) — a 16-bit copy with banding and dither artifacts. That
+mirror is **retired and disabled**; if it ever runs again alongside
+the kiosk session, something is wrong (see §8).
+
+### Components
+
+| Piece | Where | Job |
+|---|---|---|
+| `board.py` | Pi `~/board/` · repo `scripts/board.py` | The artist. Draws every pixel of the board and the recipe card. |
+| `boardd.py` | Pi `~/board/` · repo `scripts/boardd.py` | The stagehand. Re-renders and swaps the picture every 30s. Draws nothing itself. |
+| `announce.py` + `pulse.sh` | Pi `~/announce/` · repo `scripts/` | Announcement (gold) and alert (red, pulsing) full-screen cards. |
+| `pantry_fetch.py` | Secundo's VM only · repo `scripts/pantry_fetch.py` | Reads the LifeOS inventory (Supabase) and writes the board's pantry alert file. The Supabase key never goes on the Pi. |
+| `pantry.json` | Pi `~/board/pantry.json` | The alert data drop the board reads each render. |
+| Kiosk session | Pi `~/kiosk/` · repo `configs/sway-kiosk.conf`, `scripts/kiosk-*.sh` | The sway session that owns the TV. Started at boot by the tty1 autologin (see §5). |
+| LifeOS / Supabase | cloud | Source of truth for inventory and meal plans. Maddy is its primary keeper. |
+
+The Pi is operated by Secundo via the Muse gadget link (device
+`homelink-fbda44`, `system.run` as user `technick`). Boss's own door is
+SSH: `ssh technick@musepi.local` (key auth from his Mac).
+
+---
+
+## 2. The pages
+
+There is exactly **one background slot** on the display. Pages do not
+layer — they replace each other in that slot. Priority, highest first:
+**alert card → announcement card → recipe card / main board** (the last
+two are the same page in two modes). §5 covers how they share politely.
+
+### 2.1 Main board (default page)
+
+Canvas 3840×2160 at design size. Three columns on a woven-linen ground;
+margin 84, gap 46. Left column 800 wide, middle 1380, right 1400.
+
+**Left column**
+- **Clock plaque** (top): the time itself, large bold and **centered
+  in the plaque on its own**; AM/PM rides beside it, shrunk to
+  whatever room the centering leaves (off-center is fine, leaving
+  the box is not — Boss, 2026-11-29); weekday and full date centered
+  below, with measured even spacing. Inside a double olive/sage frame.
+- **Weather panel**: "WYOMING, PA", big temperature, condition label,
+  hi/lo, and a conditions pictogram on the right (sun by day, crescent
+  moon + stars by night; cloud/rain/snow/fog/storm variants; wind
+  swirls appear at ≥12 mph).
+- **Portrait panel**: the on-duty Muse's portrait (Secundo today;
+  destined for Maddy). Day variant on a white ground, night variant on
+  black, pre-blended with rounded corners and a soft bottom melt.
+  Stitched dashed border. Caption: name + "your muse, on duty".
+
+**Middle column — THE DAY**
+- Day title line (e.g. "Saturday — Leftovers & recovery").
+- Schedule rows: time pill on the left, bold title, regular note.
+  Rows with no time show an ANYTIME pill.
+- **The highlight follows the listed times**: it sits on the most
+  recent timed slot that has started; before the day's first slot, the
+  first timed slot is lit as "up next". ANYTIME rows never highlight.
+
+**Right column**
+- **Grounding box — RIGHT NOW** (top): daypart label, a headline, and
+  four lines grounding the current moment. Its job is "what is true
+  right now", updated as the day moves.
+- **Dinner box — TONIGHT'S DINNER**: dish title, three menu lines, a
+  one-line plan strip (times), and a serves line pinned at the bottom.
+  Deliberately just a heads-up — the full cooking layout lives
+  elsewhere.
+- **Pantry box — PANTRY — NEEDS A LOOK** (only when alerts exist,
+  see §4.3): the pantry's own third box below the dinner box, with a
+  leaf header and up to three alert lines. When it appears, the two
+  boxes above compress to make room (grounding 1040→820, dinner
+  →700); when there is nothing to flag, the column returns to the
+  two-box layout and the pantry box is simply absent.
+
+**Footer**: `musepi · main board v0.4 · memory available NNN MB · cpu NN°C`
+— live vitals, read on the Pi at render time.
+
+### 2.2 Recipe mode (dinner page)
+
+During the dinner window the middle and right columns merge into one
+large **burgundy** card; the left column stays exactly as the main
+board. Header: "DINNER TIME" with the dish title beside it on the same
+line; subtitle (occasion · serves · table time); **INGREDIENTS**
+(bulleted, left) and **THE METHOD** (numbered steps with times, right);
+a plan timeline along the bottom (dots, times above, labels below).
+The step currently in progress is highlighted, by wall clock.
+
+- Auto window: **16:00–20:00**.
+- Override: `~/board/recipe_override` containing `on` or `off`
+  (delete the file to return to auto).
+
+### 2.3 Announcement card (gold)
+
+Full-screen card for friendly news: thick rounded gold border on the
+linen ground, kicker / headline / sub-text. Shown on workspace 4.
+A soft two-note chime is synthesized on the Pi and played locally.
+Audio goes to the TV speakers over HDMI (the ALSA default output is
+the connected HDMI port), so cards are heard in the room; alerts can
+additionally be preceded by `~/announce/alarm.wav` (a two-tone alarm,
+synthesized on the Pi) — alarm first, then the card.
+
+### 2.4 Alert card (red)
+
+For things that need attention: deep red ground, thick rounded red
+frame, bold type. The border **pulses** (bright → mid → dim → mid,
+three pre-rendered frames cycled by `pulse.sh`) for ~15 seconds, then
+settles on the bright frame.
+
+### 2.5 Inventory Overview page (added 2026-11-29)
+
+A full-page takeover (like recipe mode, but for the whole canvas),
+summoned by `page_override` (see §6.3) — built for the future phone
+controller's "Inventory Overview" button. Layout:
+- Header: kicker + "Inventory Overview" title; **TOTAL ITEMS** and
+  **IN STOCK** as chips in the top-right, with a thin
+  "Last updated <date, time>" line beneath them (the fetch stamps it).
+- Four list boxes across the center, each with its **count in a
+  bubble beside the title**: USE SOON (expiring ≤7 days, soonest
+  first, up to 8 + tail line), RUNNING LOW (up to 9 + tail),
+  FORGOTTEN (the untouched-freezer pool, prepared items ranked first,
+  up to 7 + tail — the bubble counts the whole pool), and
+  **GROCERY LIST** in dark blue (items marked "needed", with
+  quantities). Empty lists show a one-line all-clear in thin type.
+- Data: `~/board/inventory.json`, written by the same LifeOS fetch
+  as the pantry data (`pantry_fetch.py --inventory` on Secundo's VM;
+  the twice-daily refresh jobs push both files). The page never
+  writes back to Supabase.
+
+---
+
+## 3. Themes
+
+Two full palettes, same Japandi cottage-core language (sage/olive,
+beige, cream ink):
+- **Light**: warm paper linen, deepened sage panels.
+- **Dark**: warm charcoal linen, moss panels, luminous sage accents.
+
+Auto-switching is astronomical: dark between sunset and sunrise from
+the weather feed; fallback if the feed fails is dark 17:00–07:00.
+Override: `~/board/theme_override` containing `light` or `dark`
+(delete to return to auto). The portrait variant follows the theme.
+
+Type: **Nunito throughout** (since 2026-11-28; matches the Kitchen
+Frame tablet app). One variable font — `Nunito.ttf` in
+`~/.local/share/fonts/` — with named weights **thin 200 / normal 400 /
+bold 700 / black 900**: `font(size, bold=...)` maps bold→700 and
+everything else→400, or pass `weight="thin"|"normal"|"bold"|"black"`
+(or a number); `fit()` forwards `weight`. Current thin usage: the
+recipe card's subtitle. Scale: H1 84 · H2 60 · titles 58 · body 50 ·
+small 40 · micro 32. **The Pi must have Nunito in
+`~/.local/share/fonts/`** — without it renders fall back to Liberation
+Bold, then DejaVu, and look wrong. Repo copies of all board fonts live
+in `assets/fonts/`. (History: Liberation Sans was the face until
+2026-11-28; Fredoka is installed but unused — the rounded clock
+experiment was dropped by Boss's word.)
+
+---
+
+## 4. Data and parameters
+
+### 4.1 Live data (no human in the loop)
+- **Clock/date** — the Pi's own clock.
+- **Weather** — Open-Meteo (keyless), lat 41.3122 / lon −75.8366
+  (Wyoming, PA), °F and mph, `America/New_York`. Returns current temp,
+  WMO weather code, wind, daily hi/lo, sunrise/sunset. Cached 10 min
+  in `~/board/wx_cache.json`. On fetch failure the panel shows dashes
+  and the theme uses the hour fallback.
+- **Vitals** — MemAvailable from `/proc/meminfo`, CPU temp from
+  `/sys/class/thermal`, read each render.
+
+### 4.2 Editorial data (hand-set, lives in `board.py`)
+
+| Data | Shape | Notes |
+|---|---|---|
+| Day title | string | e.g. "Saturday — Leftovers & recovery" |
+| `SCHEDULE` | list of `(time, title, note)` | `time` like `"8:00 PM"`, or `""` for ANYTIME rows. Highlight logic parses these — keep the format exact. |
+| `now_block(hour)` | returns `(label, head, [4 lines], next_up)` | Dayparts: MORNING 05–10 · MIDDAY 10–14 · AFTERNOON 14–18 · EVENING 18–21 · wind-down 21–05. `next_up` is legacy — still in the data, no longer rendered (the schedule highlight made it redundant). |
+| Dinner box | title, 3 menu lines, plan strip, serves line | Heads-up only — do not grow it into a recipe. |
+| Recipe card | title, subtitle, ingredient list, steps `(minutes_since_midnight, "H:MM", text)`, plan `[(time, label)]` | Step highlight = last step whose time has passed. |
+
+Until real collectors are wired, a day's contents are updated by
+editing these (see §7.1). The board faithfully time-tracks whatever
+it is given.
+
+### 4.3 Pantry alerts (`pantry.json`)
+
+Produced by `pantry_fetch.py` from Supabase; read by `board.py` on
+every render. If the file is missing or has nothing to say, the
+section hides and the grounding box is just air at the bottom.
+
+```json
+{
+  "generated": "2026-11-28",
+  "use_soon":   [{"item": "Garlic hummus", "exp_date": "2026-11-21"}],
+  "meal_flags": [{"when": "Tonight", "item": "Sesame oil", "status": "low"}],
+  "forgotten":  {"item": "Brown butter mushroom ravioli",
+                 "location": "Chest freezer", "days": 17}
+}
+```
+
+Alert philosophy (Boss, 2026-11-28): **no raw stock counts.** Only:
+- **Meal flags** (gold, max 2): an item with status `out` or `low`
+  whose name appears in the title/details of a meal planned for
+  today through +3 days (`meal_plans`, status `planned`). Rendered
+  "Tonight: Sesame oil is low" / "Mon: …".
+- **Use soon** (gold): status not `out` and `exp_date` within the
+  next 7 days or past. Rendered with "past its date" / "today" /
+  "by <date>". Only the soonest is shown, "+N more" if there are
+  others.
+- **Forgotten** (normal ink): one pick per day from in-stock
+  **freezer** items untouched (`last_mention`) for 10+ days,
+  prepared/frozen types ranked first, rotated deterministically by
+  day-of-year so it never nags the same item two days running.
+  Rendered "Forgotten: <item> — <location> · <days> days untouched";
+  wraps to a second line at full size when long.
+
+Rendering: the lines live in the pantry's own box (§2.1), header
+42px; lines 54px, step 70, max 3 lines (meal flags first, then
+use-soon, then forgotten).
+
+Refresh: two silent scheduled jobs on Secundo's side
+(`pantry-board-refresh-am` ≈10:05, `pantry-board-refresh-pm` ≈18:05
+ET) re-run the fetch and push the file only when it changed. Manual
+refresh: run the fetch, write the JSON to `~/board/pantry.json` on
+the Pi; the daemon picks it up within 30s.
+
+---
+
+## 5. How it runs
+
+`boardd.py` loop, forever:
+1. Sleep until the next :00/:30 wall-clock boundary. Run `board.py` (fresh PNG at `~/board/board.png`, ~5s). Start the new `swaybg` **before** killing the old one — no flicker. **Etiquette**: if the alert pulse is running, skip the cycle. If
+   the background currently shows an announcement/alert (anything
+   that isn't `board.png`), still render (keeps the board fresh) but
+   do **not** swap; once the card is dismissed, the next cycle
+   restores the board by itself.
+5. It never switches workspaces — it will not yank a viewer off
+   whatever workspace they're on.
+
+**Running it (since 2026-11-29)**: boardd is a **systemd user
+service** — `~/.config/systemd/user/boardd.service` (repo copy:
+`configs/boardd.service`). It starts at boot on its own: the unit
+first waits until the gateway (192.168.4.1) answers a ping — Wi-Fi
+genuinely up, capped at ~2 min so a dead network can't wedge it —
+then settles 10 seconds, then starts. `Restart=on-failure` brings
+it back if it ever crashes. One-time prerequisite, already done:
+`sudo loginctl enable-linger technick` (without linger, user
+services don't start until someone logs in). Verified by reboot
+test 2026-11-29: boot 16:03:34, boardd active 16:03:56, rendering
+with no human touching anything.
+
+Manage it (from a shell on the Pi):
+`systemctl --user status|restart|stop boardd` — a plain SSH shell
+has the user bus; Secundo's gadget shell needs
+`XDG_RUNTIME_DIR=/run/user/1000` and
+`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus` exported
+first. Do NOT also launch boardd by hand (the old nohup/flock way)
+while the unit owns it — two daemons would fight over the
+background. Confirm health by the "boardd start" lines and the
+`board.png` timestamp in `~/board/`.
+
+**The display session (since 2026-11-29)**: the kiosk sway session
+also starts at boot, with no human involved. Chain: the console
+getty on tty1 is set to autologin `technick` (one-time sudo step:
+`/etc/systemd/system/getty@tty1.service.d/autologin.conf`) → the
+login shell reads `~/.profile`, whose final block execs
+`~/kiosk/start-sway.sh` when the tty is tty1 → that runs sway with
+`~/kiosk/sway.conf` on the physical HDMI output (log:
+`~/kiosk/sway.log`). The board is the config's wallpaper, so it is
+on the TV the moment sway is up; boardd's swaps then keep it fresh.
+Verified unattended by an unplanned reboot on 2026-11-29 — the
+whole chain (autologin → sway → board) came back on its own.
+
+Session facts worth knowing:
+- Output `HDMI-A-1`, mode pinned `3840x2160@30Hz` in the config
+  (the `Hz` suffix is required — without it sway flags a config
+  error and shows a red bar, though the picture still works).
+  60Hz would need `hdmi_enable_4kp60=1` in the boot config; 30Hz
+  is invisible for a board.
+- The cursor hides itself after 1s (`seat seat0 hide_cursor 1000`)
+  — no pointer is attached to the TV.
+- wayvnc runs inside the session via `~/kiosk/wayvnc-loop.sh`
+  (a retry loop, in case the TV is off at boot) on 127.0.0.1:5900.
+- Scripts find the session socket by searching
+  `/run/user/1000` first, then `/tmp/gui-xdg` (the legacy headless
+  session's home). `swaybg` is always addressed `-o '*'` — and the
+  asterisk must stay **quoted** in shell/swaymsg strings, or the
+  shell glob-expands it and swaybg dies instantly.
+- The old headless GUI (`~/gui-on.sh`, 1920×1200 in-memory desktop)
+  still exists as a fallback but is **not** part of normal
+  operation anymore; don't run both sessions at once.
+- `tv.service` (the framebuffer mirror) is **disabled**. It must
+  stay that way: if re-enabled it resurrects at boot and writes
+  16-bit copies into the console framebuffer in parallel — wasted
+  work and a diagnostic red herring. The `framebuffer_depth=32`
+  line it prompted in `/boot/firmware/config.txt` is inert on this
+  KMS driver stack and can be ignored.
+
+---
+
+## 6. Operating procedures
+
+### 6.1 Viewing and driving the screen
+The screen is the TV, driven by the kiosk session (§5) — it is up
+whenever the Pi is booted; there is nothing to start by hand.
+- From Boss's Mac: tunnel `ssh -L 5900:127.0.0.1:5900 technick@musepi.local -N`,
+  then **TigerVNC Viewer** → `localhost:5900`. (Apple Screen Sharing
+  cannot handshake with wayvnc; RealVNC's viewer is account-walled.)
+  VNC now shows the **actual TV screen** at its native 3840×2160 —
+  use TigerVNC's scaling or fullscreen so it fits the Mac's display.
+- Keys (Super = ⌘ through TigerVNC): Super+Return terminal ·
+  Super+B browser · Super+X close window · Super+Shift+E exit sway ·
+  Super+1..4 workspaces · Super+F fullscreen. (Exiting sway drops
+  to the autologin shell, which immediately relaunches it.)
+- Layout: board on **workspace 1** (keep it clean — it is the
+  background), terminal on 2, announcements land on 4.
+- The GUI browser and the shopping "mule" browser are the **same**
+  Chromium profile — never run both at once (the guarded launcher
+  `~/gui/browser.sh` enforces this).
+- Legacy fallback: `~/gui-on.sh` starts the old headless 1920×1200
+  desktop (its own sway + wayvnc on the same port — stop the kiosk
+  session first, or the port fight in §8 returns). `~/gui-off.sh`
+  stops it. For diagnosis only; normal operation never needs it.
+
+### 6.2 Announcements and alerts
+- Friendly: `~/announce/announce.py "Headline" ["Sub text"] ["KICKER"]`
+- Alert: `~/announce/announce.py --alert "Headline" ["Sub"] ["KICKER"]`
+- Dismiss: `~/announce/announce.py --dismiss` (stops any pulse,
+  restores the config background; the board daemon then re-takes
+  the slot within 30s).
+- `announce.py` renders at the live output resolution — on the TV
+  that is the full 3840×2160. (If sway is somehow down it starts the
+  legacy headless GUI as a fallback; on a healthy system the kiosk
+  session is simply there.)
+
+### 6.3 Overrides (all in `~/board/`)
+| File | Contents | Effect |
+|---|---|---|
+| `theme_override` | `light` / `dark` | Beats sun-driven auto |
+| `recipe_override` | `on` / `off` | Beats the 16:00–20:00 window |
+| `page_override` | `inventory` | Renders the Inventory Overview page (§2.5) instead of the main board |
+| `pantry.json` | see §4.3 | The pantry section's data |
+| `inventory.json` | see §2.5 | The Inventory Overview page's data |
+
+Delete an override file to return to automatic behavior.
+
+---
+
+## 7. Update procedures
+
+### 7.1 Daily content update
+1. Edit the editorial data (§4.2) in the repo copy of `board.py` on
+   Secundo's VM (the Pi pulls from the repo — see step 4). **Never hand-rewrite a whole chunk of the file from memory.**
+   Use assert-guarded splice/replace scripts that preserve everything
+   outside the target block byte-for-byte. (A hand-rewrite once
+   silently dropped the entire schedule column.)
+2. `python3 -m py_compile board.py` before anything goes live.
+3. Render once and **look at it** — full view plus a crop of what
+   changed — before calling it done.
+4. The daemon swaps it in within 30s; confirm the new `board.png`
+   timestamp **advances** (a pixel sample of a stale frame proves
+   nothing — the 2026-11-29 freeze). **Transfers (since 2026-11-29):
+   the GitHub repo is the source of truth.** Push the edited file
+   with `github_cli.py upload` (Contents API — approval-free under
+   Boss's standing GitHub grant), then the Pi pulls the whole file
+   from `https://raw.githubusercontent.com/realtechnick/raspberry-pi/main/scripts/board.py`.
+   Pi and repo are byte-identical now; the splice era is over. After
+   pulling: `py_compile`, run `board.py` **by hand once** (a runtime
+   error must surface before the daemon restarts), restart boardd,
+   verify the `board.png` timestamp advances.
+
+### 7.2 Design changes
+Iterate renders **on Secundo's VM first** (same script runs there;
+it has PIL, Nunito, and the avatar assets), inspect, refine,
+then deploy to the Pi via the GitHub push/pull in §7. Pixel-sample
+to verify colors/positions when a change is subtle. Keep backups:
+the Pi keeps `board.py.bak*` beside the live file.
+
+### 7.3 Data-pipeline changes
+Alert rules live in `pantry_fetch.py` only — the board just renders
+the JSON. Change rules there, run it, inspect the JSON, push it.
+Board-side rendering of the section lives in the grounding-box block
+of `board.py`.
+
+---
+
+## 8. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| VNC frozen or blank after reconnect | wayvnc's stream wedged on an unclean disconnect. Bounce **wayvnc only** via `swaymsg exec` — the desktop session and board survive. If still blank, restart the SSH tunnel too. |
+| Port 5900 stolen / session wayvnc dies | Pi OS's own `wayvnc.service` + `wayvnc-control.service` must stay **disabled** (`sudo systemctl disable --now wayvnc.service wayvnc-control.service`). They fight the session instance for the port. |
+| Browser won't launch, exits instantly | Stale singleton lock after an unclean exit. With no chrome running, delete `Singleton{Lock,Socket,Cookie}` from the Chromium profile (the launchers already do this). |
+| Board not updating | Check `boardd.log`; check the service (`systemctl --user status boardd`). A failed render leaves the last good frame up — the board fails safe, never black. |
+| TV shows a text login prompt, no board | The kiosk session is down. Check `~/kiosk/sway.log`; confirm the getty autologin override still exists (`/etc/systemd/system/getty@tty1.service.d/autologin.conf`) and the `~/.profile` hook is intact. Restart path: `sudo systemctl restart getty@tty1.service`. |
+| Red bar at top: "errors in your config file" | sway rejected a config line; the exact line is in `~/kiosk/sway.log`. Known case: a mode written `3840x2160@30` without the `Hz` suffix. Fix the line, then `swaymsg reload`. |
+| Board appears, then vanishes to black | A `swaybg` command with an **unquoted** `*` output: the shell glob-expands it and swaybg dies on garbage arguments, after which the daemon kills the previous (working) one. Quote it: `-o '*'` in boardd.py, announce.py, pulse.sh. |
+| Board looks 16-bit / dithered again | Something re-enabled `tv.service` (the retired framebuffer mirror). `systemctl --user disable --now tv.service` and confirm no `tv.py` process remains. The kiosk picture itself is never dithered. |
+| Corner discs show rings or bands | The renderer, not the display: `soft_disc()` in `board.py` must stay the smooth radial falloff (computed small, upscaled). The pre-2026-11-29 version drew 10 flat rings — invisible at VNC scale, obvious at native 4K. |
+| Weather shows dashes | Open-Meteo unreachable or cache expired; check the Pi's network. Theme falls back to hours. |
+| Board looks "off" / wrong font | Nunito missing from `~/.local/share/fonts/` on the Pi → Liberation/DejaVu fallback (§3). |
+| Announcement didn't appear | Is sway up? Is an alert pulse running (board yields, §5)? Check `~/announce/`. |
+
+---
+
+## 9. Rules and etiquette
+
+- One background slot: announcements interrupt the board; the board
+  never interrupts an announcement. Dismiss cards when their moment
+  has passed.
+- The dinner box is a heads-up. Full recipes live on the recipe
+  card (and later the Kitchen Frame), never in the dinner box.
+- Pantry alerts follow the §4.3 philosophy — relevance over
+  inventory noise. Don't re-add raw out/low counts.
+- Household quiet rule: no *spoken* announcements before 10:00 AM.
+  (The board itself is silent and always fine.)
+- Inventory truth lives in Supabase and is Maddy's to keep. The
+  board only reads it (via Secundo's fetch); it never writes back.
+
+---
+
+## 10. Handoff notes (for Maddy, when the time comes)
+
+Driving the board means: setting the day's editorial data (§4.2),
+sending announcements/alerts (§6.2), and using the overrides (§6.3).
+The machinery — daemon, renderer, fetch — should not need touching
+for daily driving. The golden rules:
+1. Splice, never rewrite (§7.1). Compile, render, look, then ship. The board fails safe: a bad render never reaches the screen. Pantry data is a file drop; the Supabase key stays off the Pi. When in doubt about a planned meal's ingredients, the meal-flag
+   matcher is literal — it finds item *names* in plan text, so
+   plans that name their ingredients flag best.
+
+*End of manual — v2, 2026-11-29 (kiosk migration: the board on the
+physical TV, full color; framebuffer mirror retired). Evolve it as
+the system evolves.*
