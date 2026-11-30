@@ -167,6 +167,20 @@ def render(headline, sub, kicker, w, h, alert=False, frame_color=None,
     draw_centered(d, foot, f_f, cx, h * 0.885, c_foot, spacing=4)
     path = path or OUT
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    # night filter, same as the board's (see board.py): a ~3300K
+    # multiplicative tint; ~/board/tint_override "off" disables
+    try:
+        with open(os.path.join(HOME, "board", "tint_override")) as f:
+            if f.read().strip() == "off":
+                raise RuntimeError("tint off")
+        lut = []
+        for fct in (1.0, 0.75, 0.55):
+            lut += [min(255, int(i * fct)) for i in range(256)]
+        img = img.convert("RGB").point(lut)
+    except RuntimeError:
+        pass
+    except Exception:
+        pass
     img.save(path, optimize=True)
     return path
 
