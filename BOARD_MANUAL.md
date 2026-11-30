@@ -265,10 +265,12 @@ default and nothing breaks.
   rounds of six. The round on display holds the current step, so
   when step 6's time has passed and step 7's `mins` arrives, the
   board flips to steps 7–12 on its own — synced to the cooking
-  timeline, no interaction. A small gold `7-12` pill on the plan
-  timeline marks the plan point where the flip happens (it sits
-  on the plan entry matching step 7's `time`; give the plan an
-  entry at that time so the marker lands exactly).
+  timeline, no interaction. Every plan dot stays on the timeline;
+  the dot at the flip point carries a small brown dot at its
+  center (it sits on the plan entry matching step 7's `time`;
+  give the plan an entry at that time so the marker lands
+  exactly). The current-step plate is the same hug-the-text
+  design on both rounds.
 - **Ingredients auto-scale (2026-11-30):** ~10 rows fit at full
   size (84px titles). More rows step the ingredient type down
   (floor 54px) until the last row clears the timeline — pills
