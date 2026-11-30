@@ -1,1 +1,58 @@
-{"dish":"Skillet Turkey Meatballs","ingredients":["Ground turkey, 1 lb of the 2","Panko, half a cup","Egg, 1, beaten","Italian seasoning, 1 tsp","Garlic, 2 cloves, minced","Compound garlic butter, 2 tbsp","Frozen broccoli, the 12 oz bag","Mozzarella balls, the last of them","Olive oil, for the pan","Salt & pepper, to taste"],"plan":[{"label":"Mix & roll","time":"5:20"},{"label":"Sear","time":"5:36"},{"label":"Garlic butter","time":"5:46"},{"label":"Plate it up","time":"6:00"}],"steps":[{"mins":1040,"text":"Mix turkey, panko, egg, Italian seasoning, garlic and salt until just combined.","time":"5:20"},{"mins":1048,"text":"Roll 16 meatballs, golf-ball size. Damp hands keep the mix from sticking.","time":"5:28"},{"mins":1056,"text":"Sear in olive oil over medium-high, turning, until browned all over, 8 to 10 minutes.","time":"5:36"},{"mins":1066,"text":"Drop the heat, add the garlic butter, and baste until they hit 165°F inside.","time":"5:46"},{"mins":1072,"text":"Steam the broccoli while the meatballs rest — bright green, still with bite.","time":"5:52"},{"mins":1080,"text":"Plate it up. Mozzarella dots on top if you're feeling fancy.","time":"6:00"}],"subtitle":"Weeknight skillet · serves 2 · on the table at 6:00 PM"}
+{
+ "dish": "Brown Butter Mushroom Ravioli",
+ "ingredients": [
+  "Mushroom ravioli, chest freezer",
+  "Butter, 4 tbsp",
+  "Garlic, 3 cloves, sliced thin",
+  "Lemon juice, a good squeeze",
+  "Frozen broccoli, the 12 oz bag",
+  "Salt, for the pasta water",
+  "Black pepper, plenty, at the end"
+ ],
+ "plan": [
+  {
+   "label": "Water on",
+   "time": "5:15"
+  },
+  {
+   "label": "Brown butter",
+   "time": "5:20"
+  },
+  {
+   "label": "Ravioli boils",
+   "time": "5:26"
+  },
+  {
+   "label": "Plate it up",
+   "time": "5:35"
+  }
+ ],
+ "steps": [
+  {
+   "mins": 1035,
+   "text": "Big pot of salted water on to boil. Ravioli stays frozen until the water's ready.",
+   "time": "5:15"
+  },
+  {
+   "mins": 1040,
+   "text": "Butter into a wide pan on medium. Swirl as it foams, foams again, then turns amber.",
+   "time": "5:20"
+  },
+  {
+   "mins": 1044,
+   "text": "Garlic slices in for 30 seconds, then pull the pan off the heat. Lemon juice in.",
+   "time": "5:24"
+  },
+  {
+   "mins": 1046,
+   "text": "Ravioli boils 4 minutes. Broccoli steams alongside, bright and firm.",
+   "time": "5:26"
+  },
+  {
+   "mins": 1055,
+   "text": "Ravioli straight into the butter, toss glossy, plate with pepper over top.",
+   "time": "5:35"
+  }
+ ],
+ "subtitle": "Freezer treasure · serves 2 · on the table at 5:35 PM"
+}
