@@ -22,11 +22,15 @@ OUT = os.path.join(HOME, "board", "board.png")
 # at its warmest setting, so the board warms itself. The
 # compositor route failed -- wlsunset's gamma control is
 # rejected by the vc4 KMS driver ("gamma control failed") -- so
-# the tint lives here in the renderer: a ~3300K multiplicative
-# channel scale on the finished frame. Multiplicative means
+# the tint lives here in the renderer: a multiplicative
+# channel scale on the finished frame, cut deeper than a true
+# 3300K because this panel's native white point leans very
+# cool and cancels a share of it (Boss, 2026-11-29: preview
+# screenshots read far more amber than the panel itself).
+# Multiplicative means
 # black stays black; nothing is lifted. ~/board/tint_override
 # containing "off" disables it.
-TINT_FACTORS = (1.0, 0.75, 0.55)
+TINT_FACTORS = (1.0, 0.68, 0.44)
 
 
 def night_tint(img):
