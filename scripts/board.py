@@ -1039,34 +1039,41 @@ def render(theme="auto", wx=None, recipe=None, page=None):
               grad=(0.0, 1.0))
         bubbles(X0, M, [(WD - 110, 74, 26), (WD - 52, 130, 16),
                         (WD - 70, (H - 2 * M) - 64, 20)])
-        # DINNER TIME gets its own banner blended into the card's
-        # top-left corner (Boss, 2026-11-29): a deep wash, built
-        # half-scale, that feathers out rightward and downward
-        from PIL import ImageChops as _IC
-        bw_, bh_ = 620, 108
-        ban = Image.new("RGBA", (bw_, bh_), (0, 0, 0, 0))
-        bpix = ban.load()
-        for byy in range(bh_):
-            fy = 1 - max(0.0, (byy - bh_ * 0.45) / (bh_ * 0.55))
-            for bxx in range(bw_):
-                fx = 1 - max(0.0, (bxx - bw_ * 0.60) / (bw_ * 0.40))
-                av_ = int(185 * fx * fy)
-                if av_:
-                    bpix[bxx, byy] = (46, 15, 21, av_)
-        ban = ban.resize((1240, 216), Image.BICUBIC)
-        cmask = Image.new("L", ban.size, 255)
-        cmd = ImageDraw.Draw(cmask)
-        cmd.rectangle([0, 0, 47, 47], fill=0)
-        cmd.ellipse([0, 0, 95, 95], fill=255)
-        ban.putalpha(_IC.multiply(ban.getchannel("A"), cmask))
-        img.paste(ban, (X0, M), ban)
+        # DINNER TIME sits inside a cream corner TAG that
+        # envelops it, like the label on a real recipe card
+        # (Boss, 2026-11-29): the earlier feathered wash read as
+        # a stray shadow and contained nothing. DT shrinks to
+        # tag-label size; the dish beside it is the headline.
+        f_dt = font(124, rounded=True)
+        dt_w = int(d.textlength("DINNER TIME", font=f_dt))
+        dt_bb = d.textbbox((0, 0), "DINNER TIME", font=f_dt)
+        tag_w = 44 + dt_w + 56
+        tag_h = 30 + (dt_bb[3] - dt_bb[1]) + 36
+        sh = Image.new("RGBA", (tag_w, tag_h), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle(
+            [10, 12, tag_w - 2, tag_h - 2], radius=46,
+            fill=(0, 0, 0, 110))
+        sh = sh.filter(ImageFilter.GaussianBlur(8))
+        img.paste(sh, (X0, M), sh)
+        tag = Image.new("RGBA", (tag_w, tag_h), (0, 0, 0, 0))
+        tdg = ImageDraw.Draw(tag)
+        for yy in range(0, tag_h, 4):
+            c = lerp((243, 235, 217), (229, 216, 191), yy / tag_h)
+            tdg.rectangle([0, yy, tag_w, yy + 4], fill=c + (255,))
+        tmask = Image.new("L", (tag_w, tag_h), 0)
+        ImageDraw.Draw(tmask).rounded_rectangle(
+            [0, 0, tag_w - 1, tag_h - 1], radius=46, fill=255)
+        tag.putalpha(tmask)
+        img.paste(tag, (X0, M), tag)
+        stitched(X0, M, tag_w, tag_h, inset=13,
+                 color=(150, 84, 76))
+        text(X0 + 44 - dt_bb[0], M + 30 - dt_bb[1], "DINNER TIME",
+             f_dt, (104, 32, 42))
         ix = X0 + 64
-        f_dt = font(148, rounded=True)
-        text(X0 + 44, M + 26, "DINNER TIME", f_dt, CREAM)
         RD = recipe_data()
         dish = RD["dish"] if RD else "Skillet Turkey Meatballs"
-        tx2 = X0 + 44 + int(d.textlength("DINNER TIME", font=f_dt)) + 44
-        text(tx2, M + 58, dish,
+        tx2 = X0 + tag_w + 42
+        text(tx2, M + 48, dish,
              fit(dish, 126, X0 + WD - 64 - tx2, rounded=True),
              (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
