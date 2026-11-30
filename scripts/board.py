@@ -706,19 +706,60 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         w = d.textlength(s, font=f)
         d.text((cx - w / 2, y), s, font=f, fill=fill)
 
-    def stitched(x, y, w, h, inset=28, color=CREAM):
-        x0, y0, x1, y1 = x + inset, y + inset, x + w - inset, y + h - inset
-        dash, gap, wd = 30, 20, 5
-        xx = x0 + 46
-        while xx < x1 - 46:
-            d.line([xx, y0, min(xx + dash, x1 - 46), y0], fill=color, width=wd)
-            d.line([xx, y1, min(xx + dash, x1 - 46), y1], fill=color, width=wd)
-            xx += dash + gap
-        yy = y0 + 46
-        while yy < y1 - 46:
-            d.line([x0, yy, x0, min(yy + dash, y1 - 46)], fill=color, width=wd)
-            d.line([x1, yy, x1, min(yy + dash, y1 - 46)], fill=color, width=wd)
-            yy += dash + gap
+    def stitched(x, y, w, h, inset=28, color=CREAM, radius=34):
+        # dashes walk the true rounded-rect path, corners
+        # included (the old version stopped short of every
+        # corner), over a darker groove pass so the thread sits
+        # IN the material (Boss, 2026-11-29: more prominent,
+        # better quality)
+        import math
+        x0, y0 = x + inset, y + inset
+        x1, y1 = x + w - inset, y + h - inset
+        r = min(radius, (x1 - x0) / 2, (y1 - y0) / 2)
+        pts = [(x0 + r, y0), (x1 - r, y0)]
+
+        def arc(cx, cy, a0, a1):
+            steps = max(6, int(r / 3))
+            for i in range(steps + 1):
+                a = math.radians(a0 + (a1 - a0) * i / steps)
+                pts.append((cx + r * math.cos(a),
+                            cy + r * math.sin(a)))
+
+        arc(x1 - r, y0 + r, -90, 0)
+        pts.append((x1, y1 - r))
+        arc(x1 - r, y1 - r, 0, 90)
+        pts.append((x0 + r, y1))
+        arc(x0 + r, y1 - r, 90, 180)
+        pts.append((x0, y0 + r))
+        arc(x0 + r, y0 + r, 180, 270)
+        dash, gap, wd = 34, 14, 6
+        groove = tuple(int(c * 0.5) for c in color)
+
+        def dash_walk(off, col):
+            on, remain = True, dash
+            for i in range(len(pts) - 1):
+                ax, ay = pts[i]
+                bx, by = pts[i + 1]
+                seg = math.hypot(bx - ax, by - ay)
+                if seg < 0.01:
+                    continue
+                t = 0.0
+                while t < seg:
+                    step = min(remain, seg - t)
+                    if on:
+                        d.line([ax + (bx - ax) * t / seg + off,
+                                ay + (by - ay) * t / seg + off,
+                                ax + (bx - ax) * (t + step) / seg + off,
+                                ay + (by - ay) * (t + step) / seg + off],
+                               fill=col, width=wd)
+                    t += step
+                    remain -= step
+                    if remain <= 0:
+                        on = not on
+                        remain = gap if not on else dash
+
+        dash_walk(1.5, groove)
+        dash_walk(0.0, color)
 
     M = 84
     GAP = 46
@@ -1056,9 +1097,9 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         # corner to corner (Boss, 2026-11-29: the sliver of
         # burgundy between them felt uncanny -- they should
         # meet, with a nice solid sticking to mend them). Cream
-        # segment for the tag, sage for the plate, and the mend
-        # is an overlap: a soft shadow on the cream just left of
-        # the seam, the sage's edge line on the seam itself.
+        # segment for the tag, sage for the plate, butted clean
+        # at the seam -- the mend is the stitching itself, and
+        # the plate's gold frame grows straight out of it.
         bar = Image.new("RGBA", (WD, tag_h), (0, 0, 0, 0))
         bdg = ImageDraw.Draw(bar)
         for yy in range(0, tag_h, 4):
@@ -1067,27 +1108,33 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             cs = lerp((112, 130, 94), (86, 104, 70), yy / tag_h)
             bdg.rectangle([tag_w, yy, WD, yy + 4],
                           fill=cs + (255,))
-        sht = Image.new("RGBA", (16, tag_h), (0, 0, 0, 0))
-        shd2 = ImageDraw.Draw(sht)
-        for sx in range(16):
-            shd2.line([sx, 0, sx, tag_h],
-                      fill=(60, 40, 30, int(70 * (1 - sx / 16))))
-        bar.alpha_composite(sht, (tag_w - 16, 0))
-        bdg = ImageDraw.Draw(bar)
-        bdg.line([tag_w, 0, tag_w, tag_h], fill=(70, 84, 56, 255))
         bmask = Image.new("L", bar.size, 0)
         ImageDraw.Draw(bmask).rounded_rectangle(
             [0, 0, WD - 1, tag_h - 1], radius=48, fill=255)
         bar.putalpha(bmask)
         img.paste(bar, (X0, M), bar)
-        # gold double rule framing the sage segment, inset from
-        # the seam as from every other edge
-        d.rounded_rectangle(
-            [X0 + tag_w + 14, M, X0 + WD - 1, M + tag_h - 1],
-            radius=40, outline=GOLD, width=5)
-        d.rounded_rectangle(
-            [X0 + tag_w + 23, M + 9, X0 + WD - 10, M + tag_h - 10],
-            radius=32, outline=(240, 244, 232), width=2)
+        # the gold double rule shoots right out of the tag's
+        # stitching column (Boss, 2026-11-29): no sage margin,
+        # no seam line -- the frame's top and bottom edges grow
+        # straight from the stitches, around the right corners
+        gx0 = X0 + tag_w - 13
+        gx1 = X0 + WD - 1
+        gy0, gy1 = M, M + tag_h - 1
+
+        def gold_rule(ii, rr, col, wd_):
+            t_ = gy0 + ii
+            b_ = gy1 - ii
+            r_ = gx1 - ii
+            d.line([gx0, t_, r_ - rr, t_], fill=col, width=wd_)
+            d.arc([r_ - 2 * rr, t_, r_, t_ + 2 * rr], start=-90,
+                  end=0, fill=col, width=wd_)
+            d.line([r_, t_ + rr, r_, b_ - rr], fill=col, width=wd_)
+            d.arc([r_ - 2 * rr, b_ - 2 * rr, r_, b_], start=0,
+                  end=90, fill=col, width=wd_)
+            d.line([gx0, b_, r_ - rr, b_], fill=col, width=wd_)
+
+        gold_rule(0, 40, GOLD, 5)
+        gold_rule(9, 32, (240, 244, 232), 2)
         stitched(X0, M, tag_w, tag_h, inset=13,
                  color=(150, 84, 76))
         text(X0 + 44 - dt_bb[0], M + 30 - dt_bb[1], "DINNER TIME",
