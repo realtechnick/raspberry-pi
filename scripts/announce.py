@@ -174,7 +174,7 @@ def render(headline, sub, kicker, w, h, alert=False, frame_color=None,
             if f.read().strip() == "off":
                 raise RuntimeError("tint off")
         lut = []
-        for fct in (1.0, 0.75, 0.55):
+        for fct in (1.0, 0.68, 0.44):
             lut += [min(255, int(i * fct)) for i in range(256)]
         img = img.convert("RGB").point(lut)
     except RuntimeError:
