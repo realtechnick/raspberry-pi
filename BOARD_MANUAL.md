@@ -218,12 +218,20 @@ default and nothing breaks.
 {
   "dish": "Skillet Turkey Meatballs",
   "subtitle": "Weeknight skillet · serves 2 · on the table at 6:00 PM",
-  "ingredients": ["Ground turkey, 1 lb of the 2", "Panko, half a cup"],
+  "ingredients": [{"item": "Mushroom ravioli",
+                   "location": "chest freezer"},
+                  {"item": "Salt, for the pasta water"}],
   "steps": [{"mins": 1040, "time": "5:20", "text": "Mix ..."}],
   "plan": [{"time": "5:20", "label": "Mix & roll"}]
 }
 ```
 
+- An ingredient may carry a `location`; it renders as a colored
+  pill after the name, a little smaller than the name itself.
+  Colors are keyword-matched in `location_color()`: chest freezer
+  deep blue, other freezers pale blue, fridge family teal, spice
+  rust, pantry/cabinet tan, counter olive, anything else plum.
+  Plain-string ingredients (no location) render bare.
 - `mins` is minutes since midnight; the current-step highlight is
   the last step whose `mins` has passed.
 - Keep step text under ~110 characters (two wrapped lines at card
