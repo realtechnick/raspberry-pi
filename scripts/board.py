@@ -17,6 +17,29 @@ from datetime import datetime
 W, H = 3840, 2160
 HOME = os.path.expanduser("~")
 OUT = os.path.join(HOME, "board", "board.png")
+
+# Night filter (Boss, 2026-11-29): the LG panel skews cool even
+# at its warmest setting, so the board warms itself. The
+# compositor route failed -- wlsunset's gamma control is
+# rejected by the vc4 KMS driver ("gamma control failed") -- so
+# the tint lives here in the renderer: a ~3300K multiplicative
+# channel scale on the finished frame. Multiplicative means
+# black stays black; nothing is lifted. ~/board/tint_override
+# containing "off" disables it.
+TINT_FACTORS = (1.0, 0.75, 0.55)
+
+
+def night_tint(img):
+    try:
+        with open(os.path.join(HOME, "board", "tint_override")) as f:
+            if f.read().strip() == "off":
+                return img
+    except Exception:
+        pass
+    lut = []
+    for fct in TINT_FACTORS:
+        lut += [min(255, int(i * fct)) for i in range(256)]
+    return img.convert("RGB").point(lut)
 XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
 
 PAPER = (243, 238, 228)
@@ -838,7 +861,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         centered(W / 2, H - 76, vt, font(32), SOFT)
         img = Image.alpha_composite(img.convert("RGBA"),
                                     over).convert("RGB")
-        img.save(OUT)
+        night_tint(img).save(OUT)
         return OUT
 
     # ---------- LEFT: clock plaque ----------
@@ -1324,7 +1347,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     fw = font(32, rounded=True)
     centered(W / 2, H - 76, vt, fw, SOFT)
     img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
-    img.save(OUT)
+    night_tint(img).save(OUT)
     return OUT
 
 def sway_env():
