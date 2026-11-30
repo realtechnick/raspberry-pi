@@ -910,10 +910,10 @@ def render(theme="auto", wx=None, recipe=None, page=None):
              (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
         text(ix, M + 212, rsub,
-             fit(rsub, 62, WD - 128, rounded=True, bold=False,
+             fit(rsub, 66, WD - 128, rounded=True, bold=False,
                  weight="thin"),
              (240, 244, 232))
-        text(ix, M + 312, "INGREDIENTS", font(54, rounded=True),
+        text(ix, M + 292, "INGREDIENTS", font(62, rounded=True),
              (238, 243, 228))
         ings = RD["ingredients"] if RD else ["Ground turkey, 1 lb of the 2", "Panko, half a cup",
                 "Egg, 1, beaten", "Italian seasoning, 1 tsp",
@@ -923,7 +923,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 "Mozzarella balls, the last of them",
                 "Olive oil, for the pan", "Salt & pepper, to taste"]
         iy = M + 388
-        f_loc = font(40, rounded=True)
+        f_loc = font(44, rounded=True)
         for ing in ings:
             if isinstance(ing, (list, tuple)):
                 name = ing[0]
@@ -938,27 +938,31 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             if ", " in name:
                 title, det = name.split(", ", 1)
             leaf(ix + 6, iy + 36, 44, CREAM)
-            pw = (d.textlength(loc, font=f_loc) + 46) if loc else 0
-            f_ing = fit(title, 66, 940 - (pw + 18 if pw else 0),
+            pw = (d.textlength(loc, font=f_loc) + 48) if loc else 0
+            f_ing = fit(title, 72, 940 - (pw + 18 if pw else 0),
                         rounded=True, bold=False)
             text(ix + 66, iy, title, f_ing, (240, 244, 232))
             if loc:
                 # the location rides in a pill after the title,
                 # a little smaller than the title itself
                 px0 = ix + 66 + d.textlength(title, font=f_ing) + 18
-                d.rounded_rectangle([px0, iy + 8, px0 + pw, iy + 62],
-                                    radius=27,
+                d.rounded_rectangle([px0, iy + 4, px0 + pw, iy + 66],
+                                    radius=31,
                                     fill=location_color(loc))
-                text(px0 + 23, iy + 14, loc, f_loc, (240, 244, 232))
+                # ink-center the label in its pill, both axes
+                lb = d.textbbox((0, 0), loc, font=f_loc)
+                text(px0 + pw / 2 - (lb[0] + lb[2]) / 2,
+                     iy + 35 - (lb[1] + lb[3]) / 2,
+                     loc, f_loc, (240, 244, 232))
             if det:
-                text(ix + 102, iy + 66, det,
-                     fit(det, 46, 900, rounded=True, bold=False),
+                text(ix + 102, iy + 74, det,
+                     fit(det, 50, 900, rounded=True, bold=False),
                      (224, 216, 196))
-                iy += 124
+                iy += 136
             else:
-                iy += 92
+                iy += 98
         sx = X0 + 1080
-        text(sx, M + 312, "THE METHOD", font(54, rounded=True),
+        text(sx, M + 292, "THE METHOD", font(62, rounded=True),
              (238, 243, 228))
         steps = RD["steps"] if RD else [(1040, "5:20", "Mix turkey, panko, egg, Italian seasoning, garlic and salt until just combined."),
                  (1048, "5:28", "Roll 16 meatballs, golf-ball size. Damp hands keep the mix from sticking."),
@@ -971,7 +975,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         for i, (mins, _t, _x) in enumerate(steps):
             if now_min >= mins:
                 cur = i
-        f_step = font(62, rounded=True, bold=False)
+        f_step = font(66, rounded=True, bold=False)
         f_num = font(58, rounded=True)
         sy = M + 372
         for i, (mins, tstr, txt) in enumerate(steps):
@@ -997,7 +1001,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 for ln in lines[:2]:
                     tb = max(tb, ly_m + d.textbbox((0, 0), ln,
                                                    font=f_step)[3])
-                    ly_m += 72
+                    ly_m += 76
                 pb = min(tb + 20, sy + 232, M + 1752)
                 d.rounded_rectangle(
                     [sx - 28, sy - 16, X0 + WD - 40, pb], radius=28,
@@ -1012,12 +1016,12 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                    str(i + 1), font=f_num, fill=(110, 38, 46))
             # the step time is a label, not the headline: it stays
             # small so the step text itself carries the row
-            text(sx + 118, sy + 6, tstr, font(48, rounded=True),
+            text(sx + 118, sy + 4, tstr, font(52, rounded=True),
                  GOLD)
             ly2 = sy + 62
             for ln in lines[:2]:
                 text(sx + 118, ly2, ln, f_step, (240, 244, 232))
-                ly2 += 72
+                ly2 += 76
             sy += 230
         ty = H - M - 274
         plan = RD["plan"] if RD else [("5:20", "Mix & roll"), ("5:36", "Sear"),
