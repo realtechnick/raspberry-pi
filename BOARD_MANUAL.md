@@ -163,7 +163,10 @@ its warmest setting, so the board warms itself at a constant
 control is rejected by the vc4 KMS driver ("gamma control of
 output failed", no visible change) -- so the tint lives in the
 renderers: board.py and announce.py scale the finished frame's
-channels by (1.0, 0.75, 0.55) before saving. Multiplicative, so
+channels by (1.0, 0.68, 0.44) before saving -- cut deeper than
+a true 3300 K because this panel's native white point leans
+very cool and cancels a share of the tint (previews read more
+amber than the panel shows). Multiplicative, so
 blacks stay black. `~/board/tint_override` containing `off`
 disables it. Display sleep/wake: `swaymsg output HDMI-A-1
 disable` / `enable`.
