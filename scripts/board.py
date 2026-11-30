@@ -930,20 +930,33 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 loc = ing[1] if len(ing) > 1 else None
             else:
                 name, loc = ing, None
+            # everything after the first comma drops to an
+            # indented second line in smaller, softer type, so
+            # the title keeps its full size even beside a pill
+            # (Boss, 2026-11-29)
+            title, det = name, None
+            if ", " in name:
+                title, det = name.split(", ", 1)
             leaf(ix + 6, iy + 36, 44, CREAM)
             pw = (d.textlength(loc, font=f_loc) + 46) if loc else 0
-            f_ing = fit(name, 66, 940 - (pw + 18 if pw else 0),
+            f_ing = fit(title, 66, 940 - (pw + 18 if pw else 0),
                         rounded=True, bold=False)
-            text(ix + 66, iy, name, f_ing, (240, 244, 232))
+            text(ix + 66, iy, title, f_ing, (240, 244, 232))
             if loc:
-                # the location rides in a pill after the name,
-                # a little smaller than the name itself
-                px0 = ix + 66 + d.textlength(name, font=f_ing) + 18
+                # the location rides in a pill after the title,
+                # a little smaller than the title itself
+                px0 = ix + 66 + d.textlength(title, font=f_ing) + 18
                 d.rounded_rectangle([px0, iy + 8, px0 + pw, iy + 62],
                                     radius=27,
                                     fill=location_color(loc))
                 text(px0 + 23, iy + 14, loc, f_loc, (240, 244, 232))
-            iy += 106
+            if det:
+                text(ix + 102, iy + 66, det,
+                     fit(det, 46, 900, rounded=True, bold=False),
+                     (224, 216, 196))
+                iy += 124
+            else:
+                iy += 92
         sx = X0 + 1080
         text(sx, M + 312, "THE METHOD", font(54, rounded=True),
              (238, 243, 228))
