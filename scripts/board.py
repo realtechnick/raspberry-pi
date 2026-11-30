@@ -1108,8 +1108,9 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         d.rounded_rectangle(
             [plate_x + 9, M + 9, X0 + WD - 10, M + tag_h - 10],
             radius=32, outline=(240, 244, 232), width=2)
-        text(tx2 - dish_bb[0], ink_bot - dish_bb[3], dish, f_dish,
-             (240, 244, 232))
+        # dish title centered in its plate (Boss, 2026-11-29)
+        text(plate_x + (plate_w - dish_w) / 2 - dish_bb[0],
+             ink_bot - dish_bb[3], dish, f_dish, (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
         text(ix, M + 212, rsub,
              fit(rsub, 70, WD - 128, rounded=True, bold=False,
