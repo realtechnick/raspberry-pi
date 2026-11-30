@@ -923,7 +923,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 "Mozzarella balls, the last of them",
                 "Olive oil, for the pan", "Salt & pepper, to taste"]
         iy = M + 388
-        f_loc = font(48, rounded=True)
+        f_loc = font(36, rounded=True)
         for ing in ings:
             if isinstance(ing, (list, tuple)):
                 name = ing[0]
@@ -938,33 +938,33 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             if ", " in name:
                 title, det = name.split(", ", 1)
             leaf(ix + 6, iy + 36, 44, CREAM)
-            pw = (d.textlength(loc, font=f_loc) + 52) if loc else 0
-            f_ing = fit(title, 78, 940 - (pw + 18 if pw else 0),
+            pw = (d.textlength(loc, font=f_loc) + 36) if loc else 0
+            f_ing = fit(title, 84, 960 - (pw + 16 if pw else 0),
                         rounded=True, bold=False)
             text(ix + 66, iy, title, f_ing, (240, 244, 232))
             if loc:
                 # the location rides in a pill after the title,
                 # a little smaller than the title itself
-                px0 = ix + 66 + d.textlength(title, font=f_ing) + 18
+                px0 = ix + 66 + d.textlength(title, font=f_ing) + 16
                 # the pill rides on the title's own ink center,
                 # not the line box -- otherwise it floats high
                 # like a superscript (Boss, 2026-11-29)
                 tbb = d.textbbox((0, 0), title, font=f_ing)
                 cy = iy + (tbb[1] + tbb[3]) / 2
-                d.rounded_rectangle([px0, cy - 34, px0 + pw, cy + 34],
-                                    radius=34,
+                d.rounded_rectangle([px0, cy - 24, px0 + pw, cy + 24],
+                                    radius=24,
                                     fill=location_color(loc))
                 lb = d.textbbox((0, 0), loc, font=f_loc)
                 text(px0 + pw / 2 - (lb[0] + lb[2]) / 2,
                      cy - (lb[1] + lb[3]) / 2,
                      loc, f_loc, (240, 244, 232))
             if det:
-                text(ix + 102, iy + 82, det,
+                text(ix + 102, iy + 88, det,
                      fit(det, 54, 900, rounded=True, bold=False),
                      (224, 216, 196))
-                iy += 148
+                iy += 152
             else:
-                iy += 104
+                iy += 108
         sx = X0 + 1080
         text(sx, M + 278, "THE METHOD", font(68, rounded=True),
              (238, 243, 228))
