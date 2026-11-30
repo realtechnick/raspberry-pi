@@ -101,7 +101,7 @@ margin 84, gap 46. Left column 800 wide, middle 1380, right 1400.
   →700); when there is nothing to flag, the column returns to the
   two-box layout and the pantry box is simply absent.
 
-**Footer**: `musepi · main board v0.4 · memory available NNN MB · cpu NN°C`
+**Footer**: `musepi · main board v0.5 · memory available NNN MB · cpu NN°C`
 — live vitals, read on the Pi at render time.
 
 ### 2.2 Recipe mode (dinner page)
