@@ -877,22 +877,19 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     clock = now.strftime("%-I:%M")
     ampm = now.strftime("%p")
     size = 250
-    # the TIME is the star: sized and centered in the plaque on its
-    # own. AM/PM rides beside it, shrunk to whatever room centering
-    # leaves -- off-center is fine, leaving the box is not
-    # (Boss, 2026-11-29)
+    # time + AM/PM are fitted as ONE group and centered together,
+    # AM/PM a fixed proportion of the time's size. (The old
+    # shrink-to-the-leftover-room loop starved PM to a comical
+    # 24px, smashed against the plaque border -- Boss, 2026-11-29.)
     while size > 120:
         f_c = font(size, bold=True)
-        if d.textlength(clock, font=f_c) <= LW - 90:
+        asize = max(54, int(size * 0.32))
+        f_a = font(asize, bold=True)
+        cw = d.textlength(clock, font=f_c)
+        aw = d.textlength(ampm, font=f_a)
+        if cw + 18 + aw <= LW - 96:
             break
         size -= 8
-    cw = d.textlength(clock, font=f_c)
-    asize = int(size * 0.30)
-    f_a = font(asize, bold=True)
-    room = (LW - cw) / 2 - 59
-    while asize > 24 and d.textlength(ampm, font=f_a) > room:
-        asize -= 2
-        f_a = font(asize, bold=True)
     f_w = font(92, rounded=True)
     f_d = font(54, rounded=True)
     wk = now.strftime("%A")
@@ -907,11 +904,11 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     hd, td = ink(dt, f_d)
     gap = (ph_h - (hc + hw + hd)) / 4
     y = M + gap
-    gx = LX + (LW - cw) / 2
+    gx = LX + (LW - (cw + 18 + aw)) / 2
     text(gx, y - tc, clock, f_c, OLIVE)
     # AM/PM sits on the same ink bottom as the time (Boss, 2026-11-29)
     ab = d.textbbox((0, 0), ampm, font=f_a)
-    text(gx + cw + 14, y + hc - ab[3], ampm, f_a, SAGE_DEEP)
+    text(gx + cw + 18, y + hc - ab[3], ampm, f_a, SAGE_DEEP)
     y += hc + gap
     centered(LX + LW / 2, y - tw, wk, f_w, INK)
     y += hw + gap
@@ -933,9 +930,9 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         # temp + condition centered under the WYOMING label, shifted
         # right off the panel edge (Boss, 2026-11-29)
         f_tmp = font(148, rounded=True)
-        centered(LX + 161, wy + 66, f"{wx[0]}°", f_tmp, SAGE_DEEP)
+        centered(LX + 215, wy + 66, f"{wx[0]}°", f_tmp, SAGE_DEEP)
         f_cd = font(T_BODY, rounded=True, bold=False)
-        centered(LX + 161, wy + 228, wx[1], f_cd, INK)
+        centered(LX + 215, wy + 228, wx[1], f_cd, INK)
         hilo = f"Hi {wx[2]}° · Lo {wx[3]}°"
         f_hl = fit(hilo, T_BODY, 330, rounded=True, bold=False)
         text(LX + LW - 42 - d.textlength(hilo, font=f_hl), wy + 228,
@@ -948,7 +945,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                            art_kind(wx[6]), night, wx[7] >= 12)
     else:
         f_tmp = font(148, rounded=True)
-        centered(LX + 161, wy + 66, "--°", f_tmp, SAGE_DEEP)
+        centered(LX + 215, wy + 66, "--°", f_tmp, SAGE_DEEP)
         text(LX + 46, wy + 224, "Weather unavailable", font(50), SOFT)
 
     # ---------- LEFT: portrait ----------
@@ -1042,14 +1039,35 @@ def render(theme="auto", wx=None, recipe=None, page=None):
               grad=(0.0, 1.0))
         bubbles(X0, M, [(WD - 110, 74, 26), (WD - 52, 130, 16),
                         (WD - 70, (H - 2 * M) - 64, 20)])
+        # DINNER TIME gets its own banner blended into the card's
+        # top-left corner (Boss, 2026-11-29): a deep wash, built
+        # half-scale, that feathers out rightward and downward
+        from PIL import ImageChops as _IC
+        bw_, bh_ = 620, 108
+        ban = Image.new("RGBA", (bw_, bh_), (0, 0, 0, 0))
+        bpix = ban.load()
+        for byy in range(bh_):
+            fy = 1 - max(0.0, (byy - bh_ * 0.45) / (bh_ * 0.55))
+            for bxx in range(bw_):
+                fx = 1 - max(0.0, (bxx - bw_ * 0.60) / (bw_ * 0.40))
+                av_ = int(185 * fx * fy)
+                if av_:
+                    bpix[bxx, byy] = (46, 15, 21, av_)
+        ban = ban.resize((1240, 216), Image.BICUBIC)
+        cmask = Image.new("L", ban.size, 255)
+        cmd = ImageDraw.Draw(cmask)
+        cmd.rectangle([0, 0, 47, 47], fill=0)
+        cmd.ellipse([0, 0, 95, 95], fill=255)
+        ban.putalpha(_IC.multiply(ban.getchannel("A"), cmask))
+        img.paste(ban, (X0, M), ban)
         ix = X0 + 64
         f_dt = font(148, rounded=True)
-        text(ix, M + 40, "DINNER TIME", f_dt, CREAM)
+        text(X0 + 44, M + 26, "DINNER TIME", f_dt, CREAM)
         RD = recipe_data()
         dish = RD["dish"] if RD else "Skillet Turkey Meatballs"
-        tx2 = ix + int(d.textlength("DINNER TIME", font=f_dt)) + 44
-        text(tx2, M + 76, dish,
-             fit(dish, 100, X0 + WD - 64 - tx2, rounded=True),
+        tx2 = X0 + 44 + int(d.textlength("DINNER TIME", font=f_dt)) + 44
+        text(tx2, M + 58, dish,
+             fit(dish, 126, X0 + WD - 64 - tx2, rounded=True),
              (240, 244, 232))
         rsub = RD["subtitle"] if RD else "Weeknight skillet \u00b7 serves 2 \u00b7 on the table at 6:00 PM"
         text(ix, M + 212, rsub,
