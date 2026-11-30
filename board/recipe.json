@@ -1,1 +1,96 @@
-{"dish":"Brown Butter Mushroom Ravioli","ingredients":[{"item":"Mushroom ravioli","location":"chest freezer"},{"item":"Butter, 4 tbsp","location":"refrigerator"},{"item":"Garlic, 3 cloves, sliced thin","location":"pantry"},{"item":"Lemon juice, a good squeeze","location":"fridge door"},{"item":"Frozen broccoli, the 12 oz bag","location":"fridge freezer"},{"item":"Salt, for the pasta water"},{"item":"Black pepper, plenty, at the end","location":"spice drawer"}],"plan":[{"label":"Water on","time":"5:15"},{"label":"Brown butter","time":"5:20"},{"label":"Ravioli boils","time":"5:26"},{"label":"Plate it up","time":"5:35"}],"steps":[{"mins":1035,"text":"Big pot of salted water on to boil. Ravioli stays frozen until the water's ready.","time":"5:15"},{"mins":1040,"text":"Butter into a wide pan on medium. Swirl as it foams, foams again, then turns amber.","time":"5:20"},{"mins":1044,"text":"Garlic slices in for 30 seconds, then pull the pan off the heat. Lemon juice in.","time":"5:24"},{"mins":1046,"text":"Ravioli boils 4 minutes. Broccoli steams alongside, bright and firm.","time":"5:26"},{"mins":1055,"text":"Ravioli straight into the butter, toss glossy, plate with pepper over top.","time":"5:35"}],"subtitle":"Freezer treasure · serves 2 · on the table at 5:35 PM"}
+{
+  "dish": "Teriyaki Chicken Ramen Bowls",
+  "subtitle": "Freezer clean-out · serves 2 · on the table at 6:00 PM",
+  "ingredients": [
+    {
+      "item": "Diced teriyaki chicken",
+      "location": "chest freezer"
+    },
+    {
+      "item": "Ramen pucks, 3 pucks",
+      "location": "pantry"
+    },
+    {
+      "item": "Frozen broccoli, the 12 oz bag",
+      "location": "fridge freezer"
+    },
+    {
+      "item": "Stir-fry mix, the frozen bag",
+      "location": "fridge freezer"
+    },
+    {
+      "item": "Eggs, 2 soft-boiled",
+      "location": "refrigerator"
+    },
+    {
+      "item": "Garlic, 3 cloves, minced",
+      "location": "pantry"
+    },
+    {
+      "item": "Ginger paste",
+      "location": "fridge door"
+    },
+    {
+      "item": "Soy sauce",
+      "location": "pantry"
+    },
+    {
+      "item": "Sesame oil",
+      "location": "pantry"
+    },
+    {
+      "item": "Green onions, sliced thin",
+      "location": "refrigerator"
+    }
+  ],
+  "steps": [
+    {
+      "mins": 1030,
+      "time": "5:10",
+      "text": "Eggs in first: 6½ minutes in boiling water, then straight into cold water for jammy yolks."
+    },
+    {
+      "mins": 1040,
+      "time": "5:20",
+      "text": "Chicken into a hot skillet. Leave it alone until the edges caramelize and crisp."
+    },
+    {
+      "mins": 1050,
+      "time": "5:30",
+      "text": "Broccoli and stir-fry mix join the chicken. Garlic and ginger in for the last minute."
+    },
+    {
+      "mins": 1060,
+      "time": "5:40",
+      "text": "Ramen pucks boil 3 minutes. A ladle of the starchy water goes into the skillet."
+    },
+    {
+      "mins": 1070,
+      "time": "5:50",
+      "text": "Noodles into bowls. Soy and sesame oil over the chicken, tossed until glossy."
+    },
+    {
+      "mins": 1077,
+      "time": "5:57",
+      "text": "Broth and chicken over the noodles. Halved jammy eggs and green onions on top."
+    }
+  ],
+  "plan": [
+    {
+      "time": "5:10",
+      "label": "Eggs on"
+    },
+    {
+      "time": "5:20",
+      "label": "Chicken sears"
+    },
+    {
+      "time": "5:40",
+      "label": "Noodles boil"
+    },
+    {
+      "time": "6:00",
+      "label": "Bowls up"
+    }
+  ]
+}
