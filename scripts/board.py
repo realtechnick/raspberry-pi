@@ -699,11 +699,18 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                    (x + s * 0.5, y + s * 0.30)], fill=color)
         d.line([x + 4, y, x + s - 4, y], fill=PAPER, width=3)
 
+    # every board text casts a soft drop shadow (Boss,
+    # 2026-11-29): one offset pass in translucent black under
+    # the real ink, both in the two helpers everything uses
+    SHADOW = (0, 0, 0, 88)
+
     def text(x, y, s, f, fill=INK):
+        d.text((x + 3, y + 4), s, font=f, fill=SHADOW)
         d.text((x, y), s, font=f, fill=fill)
 
     def centered(cx, y, s, f, fill=INK):
         w = d.textlength(s, font=f)
+        d.text((cx - w / 2 + 3, y + 4), s, font=f, fill=SHADOW)
         d.text((cx - w / 2, y), s, font=f, fill=fill)
 
     def stitched(x, y, w, h, inset=28, color=CREAM, radius=34):
@@ -1093,48 +1100,57 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         dt_bb = d.textbbox((0, 0), "DINNER TIME", font=f_dt)
         tag_w = 44 + dt_w + 56
         tag_h = 30 + (dt_bb[3] - dt_bb[1]) + 36
-        # the tag and the dish plate are ONE bar, stuck together
-        # corner to corner (Boss, 2026-11-29: the sliver of
-        # burgundy between them felt uncanny -- they should
-        # meet, with a nice solid sticking to mend them). Cream
-        # segment for the tag, sage for the plate, butted clean
-        # at the seam -- the mend is the stitching itself, and
-        # the plate's gold frame grows straight out of it.
-        bar = Image.new("RGBA", (WD, tag_h), (0, 0, 0, 0))
-        bdg = ImageDraw.Draw(bar)
+        ink_bot = M + 30 + (dt_bb[3] - dt_bb[1])
+        # layered like real card stock (Boss, 2026-11-29): the
+        # sage plate slides out from UNDER the cream tag -- the
+        # tag keeps its rounded right side and floats on a drop
+        # shadow that falls across the sage, the plate tucked
+        # beneath it and running to the right corner
+        plate_x = X0 + tag_w - 70
+        plate_w = (X0 + WD) - plate_x
+        plate = Image.new("RGBA", (plate_w, tag_h), (0, 0, 0, 0))
+        pdg = ImageDraw.Draw(plate)
         for yy in range(0, tag_h, 4):
-            cc = lerp((243, 235, 217), (229, 216, 191), yy / tag_h)
-            bdg.rectangle([0, yy, tag_w, yy + 4], fill=cc + (255,))
-            cs = lerp((112, 130, 94), (86, 104, 70), yy / tag_h)
-            bdg.rectangle([tag_w, yy, WD, yy + 4],
-                          fill=cs + (255,))
-        bmask = Image.new("L", bar.size, 0)
-        ImageDraw.Draw(bmask).rounded_rectangle(
-            [0, 0, WD - 1, tag_h - 1], radius=48, fill=255)
-        bar.putalpha(bmask)
-        img.paste(bar, (X0, M), bar)
-        # the gold double rule shoots right out of the tag's
-        # stitching column (Boss, 2026-11-29): no sage margin,
-        # no seam line -- the frame's top and bottom edges grow
-        # straight from the stitches, around the right corners
-        gx0 = X0 + tag_w - 13
-        gx1 = X0 + WD - 1
-        gy0, gy1 = M, M + tag_h - 1
+            c = lerp((112, 130, 94), (86, 104, 70), yy / tag_h)
+            pdg.rectangle([0, yy, plate_w, yy + 4], fill=c + (255,))
 
         def gold_rule(ii, rr, col, wd_):
-            t_ = gy0 + ii
-            b_ = gy1 - ii
-            r_ = gx1 - ii
-            d.line([gx0, t_, r_ - rr, t_], fill=col, width=wd_)
-            d.arc([r_ - 2 * rr, t_, r_, t_ + 2 * rr], start=-90,
-                  end=0, fill=col, width=wd_)
-            d.line([r_, t_ + rr, r_, b_ - rr], fill=col, width=wd_)
-            d.arc([r_ - 2 * rr, b_ - 2 * rr, r_, b_], start=0,
-                  end=90, fill=col, width=wd_)
-            d.line([gx0, b_, r_ - rr, b_], fill=col, width=wd_)
+            t_ = ii
+            b_ = tag_h - 1 - ii
+            r_ = plate_w - 1 - ii
+            l_ = 57
+            pdg.line([l_, t_, r_ - rr, t_], fill=col, width=wd_)
+            pdg.arc([r_ - 2 * rr, t_, r_, t_ + 2 * rr], start=-90,
+                    end=0, fill=col, width=wd_)
+            pdg.line([r_, t_ + rr, r_, b_ - rr], fill=col, width=wd_)
+            pdg.arc([r_ - 2 * rr, b_ - 2 * rr, r_, b_], start=0,
+                    end=90, fill=col, width=wd_)
+            pdg.line([l_, b_, r_ - rr, b_], fill=col, width=wd_)
 
         gold_rule(0, 40, GOLD, 5)
         gold_rule(9, 32, (240, 244, 232), 2)
+        pmask = Image.new("L", plate.size, 0)
+        ImageDraw.Draw(pmask).rounded_rectangle(
+            [0, 0, plate_w - 1, tag_h - 1], radius=48, fill=255)
+        plate.putalpha(pmask)
+        img.paste(plate, (plate_x, M), plate)
+        # the tag's drop shadow, then the tag itself
+        tsh = Image.new("RGBA", (tag_w, tag_h), (0, 0, 0, 0))
+        ImageDraw.Draw(tsh).rounded_rectangle(
+            [0, 0, tag_w - 1, tag_h - 1], radius=46,
+            fill=(0, 0, 0, 130))
+        tsh = tsh.filter(ImageFilter.GaussianBlur(9))
+        img.paste(tsh, (X0 + 9, M + 8), tsh)
+        tag = Image.new("RGBA", (tag_w, tag_h), (0, 0, 0, 0))
+        tdg = ImageDraw.Draw(tag)
+        for yy in range(0, tag_h, 4):
+            c = lerp((243, 235, 217), (229, 216, 191), yy / tag_h)
+            tdg.rectangle([0, yy, tag_w, yy + 4], fill=c + (255,))
+        tmask = Image.new("L", tag.size, 0)
+        ImageDraw.Draw(tmask).rounded_rectangle(
+            [0, 0, tag_w - 1, tag_h - 1], radius=46, fill=255)
+        tag.putalpha(tmask)
+        img.paste(tag, (X0, M), tag)
         stitched(X0, M, tag_w, tag_h, inset=13,
                  color=(150, 84, 76))
         text(X0 + 44 - dt_bb[0], M + 30 - dt_bb[1], "DINNER TIME",
@@ -1145,7 +1161,6 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         f_dish = fit(dish, 126, WD - tag_w - 120, rounded=True)
         dish_w = int(d.textlength(dish, font=f_dish))
         dish_bb = d.textbbox((0, 0), dish, font=f_dish)
-        ink_bot = M + 30 + (dt_bb[3] - dt_bb[1])
         # dish title centered in the sage segment, baseline
         # aligned with the tag's DINNER TIME
         text(X0 + tag_w + (WD - tag_w - dish_w) / 2 - dish_bb[0],
@@ -1331,6 +1346,9 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             else:
                 f_t, s_t, c_t = font(34, rounded=True), "ANYTIME", SOFT
             bb = d.textbbox((0, 0), s_t, font=f_t)
+            d.text((MX + 206 - (bb[0] + bb[2]) / 2 + 3,
+                    y + 82 - (bb[1] + bb[3]) / 2 + 4),
+                   s_t, font=f_t, fill=SHADOW)
             d.text((MX + 206 - (bb[0] + bb[2]) / 2,
                     y + 82 - (bb[1] + bb[3]) / 2),
                    s_t, font=f_t, fill=c_t)
