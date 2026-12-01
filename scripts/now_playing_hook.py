@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """librespot --onevent hook for musepi: maintains the
-now-playing state file under /run/musepi-np.
+now-playing state file under /run/raspotify.
 
 Installed at /usr/local/bin/musepi-onevent.py and wired via ONEVENT
 in /etc/raspotify/conf. Runs as the raspotify service user on every
@@ -16,10 +16,12 @@ import os
 import time
 import urllib.request
 
-# NOTE: raspotify runs with PrivateTmp=yes, so the service's /tmp is
-# a private namespace nobody else can see. State lives under /run
-# instead, which is shared and world-readable.
-BASE = "/run/musepi-np"
+# NOTE: raspotify's sandbox shapes where state can live: PrivateTmp
+# hides /tmp, ProtectSystem=strict makes most of / read-only -- but
+# the service's own RuntimeDirectory (/run/raspotify) is writable by
+# the service and readable by everyone. Files are chmod 644 after
+# writing because the unit runs with UMask=077.
+BASE = "/run/raspotify"
 STATE = BASE + "/now_playing.json"
 LOG = BASE + "/onevent.log"
 COVER_DIR = BASE
@@ -38,6 +40,10 @@ def save_state(st):
     with open(tmp, "w") as f:
         json.dump(st, f)
     os.replace(tmp, STATE)
+    try:
+        os.chmod(STATE, 0o644)
+    except Exception:
+        pass
 
 
 def main():
@@ -57,6 +63,10 @@ def main():
                     "CLIENT_NAME", "OLD_TRACK_ID"]
             got = {k: env.get(k) for k in keys if env.get(k)}
             f.write(json.dumps({"t": now, "event": ev, **got}) + "\n")
+        try:
+            os.chmod(LOG, 0o644)
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -82,6 +92,10 @@ def main():
                         data = r.read()
                     with open(dest, "wb") as f:
                         f.write(data)
+                    try:
+                        os.chmod(dest, 0o644)
+                    except Exception:
+                        pass
                 except Exception:
                     dest = ""
             st["cover"] = dest
