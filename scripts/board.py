@@ -240,18 +240,22 @@ def now_block(hour):
             dp.get("lines", base[2]), dp.get("next_up", base[3]))
 
 
+PLACE_BG = (52, 84, 96)
+
+
 def day_schedule():
     o = day_outline()
     rows = (o or {}).get("schedule")
     if not rows:
-        return SCHEDULE
+        return [(t, l, s, "") for t, l, s in SCHEDULE]
     out = []
     for r in rows:
         if isinstance(r, dict):
             out.append((r.get("time", ""), r.get("label", ""),
-                        r.get("sub", "")))
+                        r.get("sub", ""), r.get("place", "")))
         else:
-            out.append(tuple(r))
+            t = tuple(r)
+            out.append(t + ("",) * (4 - len(t)))
     return out
 
 
@@ -1471,7 +1475,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         now_min = now.hour * 60 + now.minute
         hl = -1
         first_timed = -1
-        for i, (t, _t2, _n2) in enumerate(day_schedule()):
+        for i, (t, _t2, _n2, _p2) in enumerate(day_schedule()):
             if not t:
                 continue
             if first_timed < 0:
@@ -1483,7 +1487,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 hl = i
         if hl < 0:
             hl = first_timed
-        for i, (t, title, note) in enumerate(day_schedule()):
+        for i, (t, title, note, place) in enumerate(day_schedule()):
             rh = 196
             if i == hl:
                 panel(MX + 28, y - 16, MW - 56, rh, PANEL_DEEP, HL_B,
@@ -1504,8 +1508,24 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             d.text((MX + 206 - (bb[0] + bb[2]) / 2,
                     y + 82 - (bb[1] + bb[3]) / 2),
                    s_t, font=f_t, fill=c_t)
-            text(MX + 392, y + 26, title,
-                 fit(title, T_TITLE, MW - 448, rounded=True), INK)
+            f_pl = font(38, rounded=True)
+            pw = (d.textlength(place, font=f_pl) + 40) if place else 0
+            f_tt = fit(title, T_TITLE,
+                       MW - 448 - (pw + 16 if pw else 0), rounded=True)
+            text(MX + 392, y + 26, title, f_tt, INK)
+            if place:
+                tb = d.textbbox((0, 0), title, font=f_tt)
+                px = MX + 392 + d.textlength(title, font=f_tt) + 16
+                pcy = y + 26 + (tb[1] + tb[3]) / 2
+                d.rounded_rectangle([px, pcy - 27, px + pw, pcy + 27],
+                                    radius=27, fill=PLACE_BG)
+                pb = d.textbbox((0, 0), place, font=f_pl)
+                d.text((px + pw / 2 - (pb[0] + pb[2]) / 2 + 2,
+                        pcy - (pb[1] + pb[3]) / 2 + 3),
+                       place, font=f_pl, fill=SHADOW)
+                d.text((px + pw / 2 - (pb[0] + pb[2]) / 2,
+                        pcy - (pb[1] + pb[3]) / 2),
+                       place, font=f_pl, fill=(240, 244, 232))
             text(MX + 392, y + 104, note,
                  fit(note, T_BODY, MW - 448, rounded=False, bold=False), SOFT)
             y += rh
