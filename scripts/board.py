@@ -585,6 +585,93 @@ def recipe_data():
         return None
 
 
+def _fmt_ms(ms):
+    ms = max(0, int(ms))
+    return "%d:%02d" % (ms // 60000, (ms // 1000) % 60)
+
+
+def _np_cover(url, track_id):
+    """Cache a track's cover art under ~/board/np_cache/ (one
+    download per track); returns the local path or None."""
+    try:
+        cache = os.path.join(HOME, "board", "np_cache")
+        os.makedirs(cache, exist_ok=True)
+        pth = os.path.join(cache, track_id + ".jpg")
+        if os.path.exists(pth) and os.path.getsize(pth) > 0:
+            return pth
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "musepi-board"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = r.read()
+        with open(pth + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(pth + ".tmp", pth)
+        return pth
+    except Exception:
+        return None
+
+
+def now_playing():
+    """Live playback state from the Soloist player (soloist ctl
+    now --json), or None when nothing is playing. Drives the
+    portrait panel's now-playing swap (Boss's spec, 2026-11-30):
+    the card replaces the portrait while a track is loaded on the
+    active device -- playing OR paused -- and the portrait returns
+    when playback ends. Any failure (player down, ctl error, bad
+    JSON, cover unreachable) reads as None, so the panel simply
+    falls back to the portrait."""
+    try:
+        out = subprocess.run(
+            [os.path.join(HOME, "soloist", "soloist"), "ctl", "now",
+             "--json"], capture_output=True, timeout=4)
+        st = json.loads(out.stdout.decode())
+        if st.get("status") not in ("playing", "paused"):
+            return None
+        if not st.get("is_active"):
+            return None
+        item = st.get("item") or {}
+        dec = item.get("decorations") or {}
+        title = (dec.get("identity") or {}).get("name")
+        if not title:
+            return None
+        names = []
+        for c in dec.get("creators") or []:
+            n = (((c.get("entity") or {}).get("decorations") or {})
+                 .get("identity") or {}).get("name")
+            if n:
+                names.append(str(n))
+        album = (((dec.get("parent") or {}).get("entity") or {})
+                 .get("decorations") or {}).get("identity", {}) \
+            .get("name", "")
+        covers = (dec.get("visual_identity") or {}).get("cover") or []
+        url = None
+        for c in covers:
+            if c.get("size") == "large":
+                url = c.get("url")
+        if not url and covers:
+            url = covers[-1].get("url")
+        dur = int((dec.get("playback") or {}).get("duration_ms") or 0)
+        posd = st.get("position") or {}
+        pos = int(posd.get("position_ms") or 0)
+        if st.get("status") == "playing":
+            ts = int(posd.get("timestamp_ms") or 0)
+            if ts:
+                pos += int((time.time() * 1000 - ts) *
+                           float(posd.get("speed") or 1))
+        if dur:
+            pos = max(0, min(pos, dur))
+        tid = (item.get("uri") or "").rsplit(":", 1)[-1]
+        cover = _np_cover(url, tid) if (url and tid) else None
+        if cover is None:
+            return None
+        return {"title": str(title), "artists": ", ".join(names),
+                "album": str(album or ""), "cover": cover,
+                "duration_ms": dur, "position_ms": pos,
+                "playing": st.get("status") == "playing"}
+    except Exception:
+        return None
+
+
 def render(theme="auto", wx=None, recipe=None, page=None):
     from PIL import Image, ImageDraw, ImageFilter
     if wx is None:
@@ -1113,7 +1200,94 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             + ".webp")).convert("RGB")
     except Exception:
         av = None
-    if av is not None:
+    np = now_playing()
+    if np is not None:
+        # --- NOW PLAYING: the cover print takes the portrait's
+        # place on the leather panel (Boss's spec, 2026-11-30;
+        # composition from the 2026-12-01 preview he approved,
+        # kicker nudged below the stitch line per his nit) ---
+        def debossed(cxx, yy, s, f, dark, lite):
+            wtxt = d.textlength(s, font=f)
+            d.text((cxx - wtxt / 2, yy + 2), s, font=f, fill=lite)
+            d.text((cxx - wtxt / 2, yy), s, font=f, fill=dark)
+        debossed(LX + LW / 2, py + 44,
+                 "NOW PLAYING" if np["playing"] else "PAUSED",
+                 font(40, rounded=True), (28, 17, 10), (224, 188, 132))
+        cov = Image.open(np["cover"]).convert("RGB")
+        cov = cov.resize((540, 540), Image.LANCZOS)
+        bw_ = 16
+        ow_, oh_ = 540 + bw_ * 2, 540 + bw_ * 2
+        mg = 44
+        cv = Image.new("RGBA", (ow_ + mg * 2, oh_ + mg * 2),
+                       (0, 0, 0, 0))
+        cvd = ImageDraw.Draw(cv)
+        cvd.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                      fill=(240, 234, 218, 255))
+        cv.paste(cov, (mg + bw_, mg + bw_))
+        sx0, sy0 = mg - 24, mg - 24
+        sx1, sy1 = mg + ow_ + 24, mg + oh_ + 24
+        dash, gap = 26, 16
+        xx = sx0 + 30
+        while xx < sx1 - 30:
+            cvd.line([xx, sy0, min(xx + dash, sx1 - 30), sy0],
+                     fill=THREAD + (235,), width=5)
+            cvd.line([xx, sy1, min(xx + dash, sx1 - 30), sy1],
+                     fill=THREAD + (235,), width=5)
+            xx += dash + gap
+        yy = sy0 + 30
+        while yy < sy1 - 30:
+            cvd.line([sx0, yy, sx0, min(yy + dash, sy1 - 30)],
+                     fill=THREAD + (235,), width=5)
+            cvd.line([sx1, yy, sx1, min(yy + dash, sy1 - 30)],
+                     fill=THREAD + (235,), width=5)
+            yy += dash + gap
+        sh2 = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+        shd2 = ImageDraw.Draw(sh2)
+        shd2.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                       fill=(0, 0, 0, 165))
+        sh2 = sh2.filter(ImageFilter.GaussianBlur(16))
+        pcx, pcy = LX + LW / 2, py + 130 + oh_ / 2
+        img.paste(sh2, (int(pcx - sh2.width / 2 + 10),
+                        int(pcy - sh2.height / 2 + 16)), sh2)
+        img.paste(cv, (int(pcx - cv.width / 2),
+                       int(pcy - cv.height / 2)), cv)
+        debossed(LX + LW / 2, py + 726, np["title"],
+                 fit(np["title"], 62, LW - 110, rounded=True),
+                 (28, 17, 10), (224, 188, 132))
+        if np["artists"]:
+            debossed(LX + LW / 2, py + 726 + 82, np["artists"],
+                     fit(np["artists"], 46, LW - 110, rounded=True),
+                     (40, 25, 15), (206, 168, 114))
+        plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
+        pd_ = ImageDraw.Draw(plate)
+        pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
+                              fill=(43, 26, 16, 96))
+        plate = plate.filter(ImageFilter.GaussianBlur(10))
+        img.paste(plate, (LX + 75, py + 838), plate)
+        bx0, bx1 = LX + 125, LX + LW - 125
+        by = py + 916
+        frac = (np["position_ms"] / np["duration_ms"]
+                if np["duration_ms"] else 0.0)
+        d.rounded_rectangle([bx0, by, bx1, by + 16], radius=8,
+                            fill=(26, 15, 8))
+        if frac > 0:
+            d.rounded_rectangle(
+                [bx0, by, bx0 + (bx1 - bx0) * frac, by + 16],
+                radius=8, fill=(240, 205, 150))
+            d.ellipse([bx0 + (bx1 - bx0) * frac - 13, by - 5,
+                       bx0 + (bx1 - bx0) * frac + 13, by + 21],
+                      fill=(240, 205, 150))
+        text(bx0, by + 36, _fmt_ms(np["position_ms"]),
+             font(36, rounded=True), (224, 198, 154))
+        _tt = _fmt_ms(np["duration_ms"])
+        text(bx1 - d.textlength(_tt, font=font(36, rounded=True)),
+             by + 36, _tt, font(36, rounded=True), (224, 198, 154))
+        if np["album"] and np["album"] != np["title"]:
+            debossed(LX + LW / 2, by + 30, np["album"],
+                     fit(np["album"], 36, (bx1 - bx0) - 190,
+                         rounded=True),
+                     (40, 25, 15), (206, 168, 114))
+    elif av is not None:
         # the photo print: cream border, its stitch ring drawn on
         # the same transparent canvas so the whole keepsake tilts
         # together by a degree and a bit
