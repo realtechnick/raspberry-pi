@@ -1204,15 +1204,15 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     if np is not None:
         # --- NOW PLAYING: the cover print takes the portrait's
         # place on the leather panel (Boss's spec, 2026-11-30;
-        # composition from the 2026-12-01 preview he approved,
-        # kicker nudged below the stitch line per his nit) ---
-        def debossed(cxx, yy, s, f, dark, lite):
-            wtxt = d.textlength(s, font=f)
-            d.text((cxx - wtxt / 2, yy + 2), s, font=f, fill=lite)
-            d.text((cxx - wtxt / 2, yy), s, font=f, fill=dark)
-        debossed(LX + LW / 2, py + 44,
+        # composition from the 2026-12-01 preview). Typography is
+        # the board's standard cream-on-dark with shadow, NOT the
+        # portrait's deboss -- Boss found the tooled dark-on-
+        # leather text unreadable on the panel (2026-12-01). ---
+        CREAM_T = (240, 234, 218)
+        TAN_T = (224, 198, 154)
+        centered(LX + LW / 2, py + 40,
                  "NOW PLAYING" if np["playing"] else "PAUSED",
-                 font(40, rounded=True), (28, 17, 10), (224, 188, 132))
+                 font(44, rounded=True), CREAM_T)
         cov = Image.open(np["cover"]).convert("RGB")
         cov = cov.resize((540, 540), Image.LANCZOS)
         bw_ = 16
@@ -1251,13 +1251,13 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                         int(pcy - sh2.height / 2 + 16)), sh2)
         img.paste(cv, (int(pcx - cv.width / 2),
                        int(pcy - cv.height / 2)), cv)
-        debossed(LX + LW / 2, py + 726, np["title"],
-                 fit(np["title"], 62, LW - 110, rounded=True),
-                 (28, 17, 10), (224, 188, 132))
+        centered(LX + LW / 2, py + 722, np["title"],
+                 fit(np["title"], 64, LW - 110, rounded=True),
+                 CREAM_T)
         if np["artists"]:
-            debossed(LX + LW / 2, py + 726 + 82, np["artists"],
-                     fit(np["artists"], 46, LW - 110, rounded=True),
-                     (40, 25, 15), (206, 168, 114))
+            centered(LX + LW / 2, py + 722 + 86, np["artists"],
+                     fit(np["artists"], 48, LW - 110, rounded=True),
+                     TAN_T)
         plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
         pd_ = ImageDraw.Draw(plate)
         pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
@@ -1278,15 +1278,14 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                        bx0 + (bx1 - bx0) * frac + 13, by + 21],
                       fill=(240, 205, 150))
         text(bx0, by + 36, _fmt_ms(np["position_ms"]),
-             font(36, rounded=True), (224, 198, 154))
+             font(38, rounded=True), (240, 205, 150))
         _tt = _fmt_ms(np["duration_ms"])
-        text(bx1 - d.textlength(_tt, font=font(36, rounded=True)),
-             by + 36, _tt, font(36, rounded=True), (224, 198, 154))
+        text(bx1 - d.textlength(_tt, font=font(38, rounded=True)),
+             by + 36, _tt, font(38, rounded=True), (240, 205, 150))
         if np["album"] and np["album"] != np["title"]:
-            debossed(LX + LW / 2, by + 30, np["album"],
+            centered(LX + LW / 2, by + 28, np["album"],
                      fit(np["album"], 36, (bx1 - bx0) - 190,
-                         rounded=True),
-                     (40, 25, 15), (206, 168, 114))
+                         rounded=True), TAN_T)
     elif av is not None:
         # the photo print: cream border, its stitch ring drawn on
         # the same transparent canvas so the whole keepsake tilts
