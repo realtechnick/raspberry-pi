@@ -211,7 +211,7 @@ experiment was dropped by Boss's word.)
 - **Vitals** — MemAvailable from `/proc/meminfo`, CPU temp from
   `/sys/class/thermal`, read each render.
 
-### 4.2 Editorial data (hand-set, lives in `board.py`)
+### 4.2 Editorial data — built-in fallbacks (the live day is `day_outline.json`, §4.5)
 
 | Data | Shape | Notes |
 |---|---|---|
@@ -221,9 +221,10 @@ experiment was dropped by Boss's word.)
 | Dinner box | title, 3 menu lines, plan strip, serves line | Heads-up only — do not grow it into a recipe. |
 | Recipe card | **Data now — see §4.4.** The built-in default in `board.py` is only a fallback. | Step highlight = last step whose time has passed. |
 
-Until real collectors are wired, a day's contents are updated by
-editing these (see §7.1). The board faithfully time-tracks whatever
-it is given.
+These built-ins are now FALLBACKS: when `~/board/day_outline.json`
+exists, its fields win per-field (see §4.5). A day's contents are
+updated by writing that file (see §7.1). The board faithfully
+time-tracks whatever it is given.
 
 ### 4.4 Recipe (`recipe.json`) — the Maddy-facing seam
 
@@ -327,6 +328,32 @@ refresh: run the fetch, write the JSON to `~/board/pantry.json` on
 the Pi; the daemon picks it up within 30s.
 
 ---
+
+### 4.5 Day outline (`day_outline.json`) — the second Maddy-facing seam
+
+Built 2026-11-30, after two hand-spliced one-off board variants
+(Kelsie's Monday reconstruction and her Tuesday, both from Maddy's
+emailed data) proved the day itself needed the recipe.json
+treatment. The day's editorial content is DATA: `board.py` reads
+`~/board/day_outline.json` on every render via `day_outline()`, and
+each field falls back to the built-in day in code when the file or
+field is absent — the same per-field preference pattern as
+`recipe.json` (§4.4).
+
+| Field | Shape | Notes |
+|---|---|---|
+| `title` | string | The day title line under THE DAY. |
+| `schedule` | list of `{"time", "label", "sub"}` | `time` like `"8:00 PM"`, or `""` for an ANYTIME row (never highlights). Highlight = most recent timed slot started; before the first slot, the first timed row lights as up-next. |
+| `dayparts` | `{morning, midday, afternoon, evening, winddown}`, each `{"headline", "lines"[], "next_up"}` | Windows: morning 05–10 · midday 10–14 · afternoon 14–18 · evening 18–21 · winddown 21–05. `next_up` is carried but not currently rendered. |
+| `dinner` | `{"dish", "menu"[], "strip", "serves"}` | The heads-up box only — the full recipe lives in `recipe.json`. |
+
+Maddy's write path is the same as the recipe's: she supplies the
+fields (today: by email; the fields above are the whole contract),
+the file is placed at `~/board/day_outline.json`, and boardd picks
+it up on the next 30-second cycle. No code change, no GitHub push,
+no approval. Uncertainty belongs IN the data — her flags
+("usual time — not confirmed", "proposed, not settled") ride in the
+label/sub/strip text, exactly as she reports them.
 
 ## 5. How it runs
 
