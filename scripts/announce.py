@@ -214,7 +214,11 @@ def ensure_chime():
 def play_chime():
     ensure_chime()
     try:
-        subprocess.Popen(["aplay", "-q", CHIME],
+        # pin the HDMI device: ALSA's default on this Pi is the
+        # 3.5mm jack, which played every chime into the void until
+        # 2026-12-01
+        subprocess.Popen(["aplay", "-q", "-D",
+                          "default:CARD=vc4hdmi0", CHIME],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except FileNotFoundError:
         pass  # alsa-utils missing: card still shows, just silently
