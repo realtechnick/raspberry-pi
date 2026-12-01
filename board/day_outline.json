@@ -35,7 +35,7 @@
       "lines": [
         "A non-work Tuesday — no work block.",
         "Normally her meal-prep day; none confirmed.",
-        "Nothing on before counseling at noon.",
+        "One call first: UGI at 10:30, Mom looped in.",
         "A slow morning is allowed."
       ],
       "next_up": "12:00 PM — Counseling"
@@ -66,6 +66,11 @@
       "label": "Wake",
       "sub": "Usual time — not confirmed",
       "time": "9:30 AM"
+    },
+    {
+      "time": "10:30 AM",
+      "label": "Call UGI",
+      "sub": "Mom looped in — confirm the balance transfer"
     },
     {
       "label": "Counseling",
