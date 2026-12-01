@@ -791,10 +791,12 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     # theme: full-strength black under dark ink on pale panels
     # read as a heavy ghost (Boss, 2026-12-01). Dark theme keeps
     # the standard shadow -- it sits on dark panels already.
-    DAY_SH = (0, 0, 0, 34) if theme == "light" else SHADOW
+    DAY_SH = (0, 0, 0, 18) if theme == "light" else SHADOW
+    DAY_SO = (2, 2) if theme == "light" else (3, 4)
 
-    def text(x, y, s, f, fill=INK, sh=None):
-        d.text((x + 3, y + 4), s, font=f,
+    def text(x, y, s, f, fill=INK, sh=None, so=None):
+        ox, oy = (3, 4) if so is None else so
+        d.text((x + ox, y + oy), s, font=f,
                fill=SHADOW if sh is None else sh)
         d.text((x, y), s, font=f, fill=fill)
 
@@ -1470,10 +1472,10 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         panel(MX, M, MW, H - 2 * M, PANEL_T, PANEL_B, radius=48)
         leaf(MX + 56, M + 84, 54, SAGE_DEEP)
         text(MX + 128, M + 44, "THE DAY", font(T_H2, rounded=True),
-             SAGE_DEEP, sh=DAY_SH)
+             SAGE_DEEP, sh=DAY_SH, so=DAY_SO)
         text(MX + 56, M + 122, day_title(),
              fit(day_title(), T_TITLE, MW - 112, rounded=True), INK,
-             sh=DAY_SH)
+             sh=DAY_SH, so=DAY_SO)
         d.line([MX + 56, M + 222, MX + MW - 56, M + 222], fill=LINE, width=4)
         d.line([MX + 56, M + 234, MX + MW - 56, M + 234], fill=LINE, width=2)
         y = M + 272
@@ -1512,7 +1514,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 f_t, s_t, c_t = font(34, rounded=True), "ANYTIME", SOFT
             bb = d.textbbox((0, 0), s_t, font=f_t)
             d.text((MX + 206 - (bb[0] + bb[2]) / 2 + 2,
-                    y + 82 - (bb[1] + bb[3]) / 2 + 3),
+                    y + 82 - (bb[1] + bb[3]) / 2 + 2),
                    s_t, font=f_t, fill=DAY_SH)
             d.text((MX + 206 - (bb[0] + bb[2]) / 2,
                     y + 82 - (bb[1] + bb[3]) / 2),
@@ -1521,7 +1523,8 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             pw = (d.textlength(place, font=f_pl) + 40) if place else 0
             f_tt = fit(title, T_TITLE,
                        MW - 448 - (pw + 16 if pw else 0), rounded=True)
-            text(MX + 392, y + 26, title, f_tt, INK, sh=DAY_SH)
+            text(MX + 392, y + 26, title, f_tt, INK, sh=DAY_SH,
+                 so=DAY_SO)
             if place:
                 tb = d.textbbox((0, 0), title, font=f_tt)
                 px = MX + 392 + d.textlength(title, font=f_tt) + 16
@@ -1530,14 +1533,14 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                                     radius=27, fill=PLACE_BG)
                 pb = d.textbbox((0, 0), place, font=f_pl)
                 d.text((px + pw / 2 - (pb[0] + pb[2]) / 2 + 2,
-                        pcy - (pb[1] + pb[3]) / 2 + 3),
+                        pcy - (pb[1] + pb[3]) / 2 + 2),
                        place, font=f_pl, fill=DAY_SH)
                 d.text((px + pw / 2 - (pb[0] + pb[2]) / 2,
                         pcy - (pb[1] + pb[3]) / 2),
                        place, font=f_pl, fill=(240, 244, 232))
             text(MX + 392, y + 104, note,
                  fit(note, T_BODY, MW - 448, rounded=False, bold=False),
-                 SOFT, sh=DAY_SH)
+                 SOFT, sh=DAY_SH, so=DAY_SO)
             y += rh
         ry = M
         pan = pantry_alerts()
