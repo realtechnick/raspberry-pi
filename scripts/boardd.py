@@ -2,15 +2,28 @@
 """musepi board daemon: re-render + re-show the main board every 30s,
 aligned to the :00/:30 wall-clock boundaries so the clock stays true.
 
+Music mode (2026-12-01): while Spotify plays through the Pi, the
+30s cadence is too coarse for the now-playing panel -- the cover
+lags track changes and the progress bar leaps. Between full
+renders the daemon therefore polls the player every ~2s and, when
+the track changed or the song is playing, redraws ONLY the
+now-playing panel (board.py --np-tile composites it over the
+current frame) and swaps. When playback stops, a full render runs
+at once so the portrait returns promptly. Polling at 2s bounds
+the panel's lag at a few seconds; the full board keeps its 30s
+cycle for everything else.
+
 Announcement etiquette: while an announcement or alert owns the
-background (swaybg serving anything but board.png, or the alert pulse
-running), the daemon still re-renders (so the board is fresh) but does
-NOT swap the picture. Once the background is free again — e.g. after a
-dismiss kills swaybg — the next cycle restores the board by itself.
-No workspace switching: swaybg is per-output, so the swap never yanks
-Boss off the workspace he's using.
+background (swaybg serving anything but board.png, or the alert
+pulse running), the daemon still re-renders (so the board is
+fresh) but does NOT swap the picture. Once the background is free
+again — e.g. after a dismiss kills swaybg — the next cycle
+restores the board by itself. No workspace switching: swaybg is
+per-output, so the swap never yanks Boss off the workspace he's
+using. The music fast path follows the same etiquette.
 """
 import glob
+import json
 import os
 import subprocess
 import sys
@@ -94,7 +107,7 @@ def page_arg():
 
 def recipe_arg():
     """Manual recipe-mode override: ~/board/recipe_override containing
-    on|off wins over the dinner-hours auto window (16:00-20:00)."""
+    on|off wins over the dinner-hours auto window (17:00-20:00)."""
     try:
         v = open(os.path.join(HOME, "board", "recipe_override")) \
             .read().strip()
@@ -105,33 +118,102 @@ def recipe_arg():
     return []
 
 
+def do_swap():
+    """Point swaybg at board.png (new process first, then retire
+    the old) — unless an announcement or alert owns the screen."""
+    imgs = swaybg_images()
+    owned = imgs and all(p.endswith("board.png") for _, p in imgs)
+    if not imgs or owned:
+        env = sway_env()
+        old = [pid for pid, _ in imgs]
+        subprocess.run(
+            ["swaymsg", "exec",
+             f"swaybg -o '*' -i {BOARD_PNG} -m fill"],
+            env=env, capture_output=True)
+        time.sleep(0.8)
+        for pid in old:
+            try:
+                os.kill(pid, 15)
+            except Exception:
+                pass
+
+
+def full_cycle():
+    if pulse_running():
+        return
+    subprocess.run([sys.executable, BOARD] + theme_arg()
+                   + recipe_arg() + page_arg(),
+                   capture_output=True, timeout=90)
+    do_swap()
+
+
+def np_state():
+    """Playback state from board.py: a dict while a track is
+    loaded, None when nothing is playing, False when the read
+    itself failed (unknown — callers must not treat a failed read
+    as 'stopped')."""
+    try:
+        out = subprocess.run([sys.executable, BOARD, "--np-state"],
+                             capture_output=True, text=True, timeout=10)
+        st = json.loads(out.stdout.strip() or "null")
+        return st if isinstance(st, dict) else None
+    except Exception:
+        return False
+
+
 def main():
-    log("boardd start")
+    log("boardd start (music mode)")
+    next_full = 0.0
+    music = False
+    last_uri = None
+    last_playing = None
+    last_tile = 0.0
     while True:
         try:
-            if not pulse_running():
-                subprocess.run([sys.executable, BOARD] + theme_arg()
-                               + recipe_arg() + page_arg(),
-                               capture_output=True, timeout=90)
-                imgs = swaybg_images()
-                owned = imgs and all(p.endswith("board.png")
-                                     for _, p in imgs)
-                if not imgs or owned:
-                    env = sway_env()
-                    old = [pid for pid, _ in imgs]
-                    subprocess.run(
-                        ["swaymsg", "exec",
-                         f"swaybg -o '*' -i {BOARD_PNG} -m fill"],
-                        env=env, capture_output=True)
-                    time.sleep(0.8)
-                    for pid in old:
-                        try:
-                            os.kill(pid, 15)
-                        except Exception:
-                            pass
+            now = time.time()
+            if now >= next_full:
+                full_cycle()
+                next_full = (int(time.time()) // 30 + 1) * 30
+                last_tile = time.time()
+                st = np_state() if not page_arg() else None
+                if isinstance(st, dict):
+                    music = True
+                    last_uri = st.get("uri")
+                    last_playing = st.get("playing")
+                elif st is None:
+                    music = False
+                    last_uri = last_playing = None
+                continue
+            if page_arg():
+                music = False
+            else:
+                st = np_state()
+                if isinstance(st, dict):
+                    changed = (st.get("uri") != last_uri
+                               or st.get("playing") != last_playing)
+                    due = st.get("playing") and now - last_tile >= 2
+                    if changed or due:
+                        if not pulse_running():
+                            subprocess.run(
+                                [sys.executable, BOARD, "--np-tile"]
+                                + theme_arg(),
+                                capture_output=True, timeout=30)
+                            do_swap()
+                            last_tile = time.time()
+                            if changed and st.get("uri") != last_uri:
+                                log("np tile: " + str(st.get("uri")))
+                            last_uri = st.get("uri")
+                            last_playing = st.get("playing")
+                    music = True
+                elif st is None and music:
+                    # playback ended: restore the portrait at once
+                    music = False
+                    last_uri = last_playing = None
+                    next_full = 0.0
+                    continue
         except Exception as e:
             log(f"cycle error: {e}")
-        time.sleep(30 - (time.time() % 30))
+        time.sleep(max(0.2, min(2.0, next_full - time.time())))
 
 
 if __name__ == "__main__":
