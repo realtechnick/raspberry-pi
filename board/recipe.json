@@ -1,96 +1,72 @@
 {
-  "dish": "Teriyaki Chicken Ramen Bowls",
-  "subtitle": "Freezer clean-out · serves 2 · on the table at 6:00 PM",
+  "dish": "Halloumi Coconut Curry",
+  "subtitle": "Maddy's pick for tonight \u2014 seared halloumi in a coconut curry",
   "ingredients": [
     {
-      "item": "Diced teriyaki chicken",
-      "location": "chest freezer"
+      "item": "Halloumi cheese, 1/2 block",
+      "location": "fridge"
     },
     {
-      "item": "Ramen pucks, 3 pucks",
+      "item": "Coconut milk, 13.5 oz can",
       "location": "pantry"
     },
-    {
-      "item": "Frozen broccoli, the 12 oz bag",
-      "location": "fridge freezer"
-    },
-    {
-      "item": "Stir-fry mix, the frozen bag",
-      "location": "fridge freezer"
-    },
-    {
-      "item": "Eggs, 2 soft-boiled",
-      "location": "refrigerator"
-    },
-    {
-      "item": "Garlic, 3 cloves, minced",
-      "location": "pantry"
-    },
-    {
-      "item": "Ginger paste",
-      "location": "fridge door"
-    },
-    {
-      "item": "Soy sauce",
-      "location": "pantry"
-    },
-    {
-      "item": "Sesame oil",
-      "location": "pantry"
-    },
-    {
-      "item": "Green onions, sliced thin",
-      "location": "refrigerator"
-    }
+    "Red bell pepper, sliced",
+    "Yellow onion, sliced",
+    "Garlic, minced",
+    "Curry powder or paste",
+    "Tomato paste",
+    "Spinach, a few handfuls",
+    "Lime, for serving",
+    "Oil, salt, sugar \u2014 a pinch each"
   ],
   "steps": [
     {
-      "mins": 1030,
-      "time": "5:10",
-      "text": "Eggs in first: 6½ minutes in boiling water, then straight into cold water for jammy yolks."
+      "mins": 0,
+      "time": "5:00 PM",
+      "text": "Prep: cube the halloumi, slice the pepper and onion"
     },
     {
-      "mins": 1040,
-      "time": "5:20",
-      "text": "Chicken into a hot skillet. Leave it alone until the edges caramelize and crisp."
+      "mins": 8,
+      "time": "5:08 PM",
+      "text": "Sear the halloumi until golden; set aside"
     },
     {
-      "mins": 1050,
-      "time": "5:30",
-      "text": "Broccoli and stir-fry mix join the chicken. Garlic and ginger in for the last minute."
+      "mins": 16,
+      "time": "5:16 PM",
+      "text": "Soften the onion and pepper in the same pan"
     },
     {
-      "mins": 1060,
-      "time": "5:40",
-      "text": "Ramen pucks boil 3 minutes. A ladle of the starchy water goes into the skillet."
+      "mins": 22,
+      "time": "5:22 PM",
+      "text": "Garlic, curry and tomato paste in \u2014 one fragrant minute"
     },
     {
-      "mins": 1070,
-      "time": "5:50",
-      "text": "Noodles into bowls. Soy and sesame oil over the chicken, tossed until glossy."
+      "mins": 24,
+      "time": "5:24 PM",
+      "text": "Coconut milk in; gentle simmer, don't boil"
     },
     {
-      "mins": 1077,
-      "time": "5:57",
-      "text": "Broth and chicken over the noodles. Halved jammy eggs and green onions on top."
+      "mins": 34,
+      "time": "5:34 PM",
+      "text": "Spinach in to wilt, halloumi back in, lime over"
     }
   ],
   "plan": [
     {
-      "time": "5:10",
-      "label": "Eggs on"
+      "time": "5:00",
+      "label": "Start cooking"
     },
     {
-      "time": "5:20",
-      "label": "Chicken sears"
+      "time": "5:16",
+      "label": "Veg in"
+    },
+    {
+      "time": "5:24",
+      "label": "Simmer"
     },
     {
       "time": "5:40",
-      "label": "Noodles boil"
-    },
-    {
-      "time": "6:00",
-      "label": "Bowls up"
+      "label": "Table"
     }
   ]
 }
