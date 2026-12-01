@@ -664,12 +664,315 @@ def now_playing():
         cover = _np_cover(url, tid) if (url and tid) else None
         if cover is None:
             return None
-        return {"title": str(title), "artists": ", ".join(names),
+        return {"uri": str(item.get("uri") or ""),
+                "title": str(title), "artists": ", ".join(names),
                 "album": str(album or ""), "cover": cover,
                 "duration_ms": dur, "position_ms": pos,
                 "playing": st.get("status") == "playing"}
     except Exception:
         return None
+
+
+def stitched_on(d, x, y, w, h, inset=28, color=CREAM, radius=34):
+    # dashes walk the true rounded-rect path, corners
+    # included (the old version stopped short of every
+    # corner), over a darker groove pass so the thread sits
+    # IN the material (Boss, 2026-11-29: more prominent,
+    # better quality)
+    import math
+    x0, y0 = x + inset, y + inset
+    x1, y1 = x + w - inset, y + h - inset
+    r = min(radius, (x1 - x0) / 2, (y1 - y0) / 2)
+    pts = [(x0 + r, y0), (x1 - r, y0)]
+
+    def arc(cx, cy, a0, a1):
+        steps = max(6, int(r / 3))
+        for i in range(steps + 1):
+            a = math.radians(a0 + (a1 - a0) * i / steps)
+            pts.append((cx + r * math.cos(a),
+                        cy + r * math.sin(a)))
+
+    arc(x1 - r, y0 + r, -90, 0)
+    pts.append((x1, y1 - r))
+    arc(x1 - r, y1 - r, 0, 90)
+    pts.append((x0 + r, y1))
+    arc(x0 + r, y1 - r, 90, 180)
+    pts.append((x0, y0 + r))
+    arc(x0 + r, y0 + r, 180, 270)
+    dash, gap, wd = 34, 14, 6
+    groove = tuple(int(c * 0.5) for c in color)
+
+    def dash_walk(off, col):
+        on, remain = True, dash
+        for i in range(len(pts) - 1):
+            ax, ay = pts[i]
+            bx, by = pts[i + 1]
+            seg = math.hypot(bx - ax, by - ay)
+            if seg < 0.01:
+                continue
+            t = 0.0
+            while t < seg:
+                step = min(remain, seg - t)
+                if on:
+                    d.line([ax + (bx - ax) * t / seg + off,
+                            ay + (by - ay) * t / seg + off,
+                            ax + (bx - ax) * (t + step) / seg + off,
+                            ay + (by - ay) * (t + step) / seg + off],
+                           fill=col, width=wd)
+                t += step
+                remain -= step
+                if remain <= 0:
+                    on = not on
+                    remain = gap if not on else dash
+
+    dash_walk(1.5, groove)
+    dash_walk(0.0, color)
+
+
+def leather_panel(img, theme, x, y, w, h, radius=48):
+    """Aged leather backing (Boss, 2026-11-29: lean into the
+    skeuomorphism -- leather with a patina). Value-noise
+    mottling and fine grain in a half-scale texture tile,
+    patina = darkened edges + a worn lighter center where
+    hands would rub, then a crisp grain pass at full size."""
+    shadowc = PALETTES[theme]["SHADOWC"]
+    from PIL import Image, ImageDraw, ImageFilter, ImageChops
+    import random as _random
+    base = (124, 85, 57) if theme == "dark" else (160, 118, 82)
+    deep = (94, 61, 38) if theme == "dark" else (124, 86, 54)
+    pad = 44
+    sh = Image.new("RGBA", ((w + pad * 2) // 2, (h + pad * 2) // 2),
+                   (0, 0, 0, 0))
+    shd = ImageDraw.Draw(sh)
+    shd.rounded_rectangle([pad // 2, pad // 2 + 5, pad // 2 + w // 2,
+                           pad // 2 + 5 + h // 2], radius=radius // 2,
+                          fill=shadowc)
+    sh = sh.filter(ImageFilter.GaussianBlur(9)).resize(
+        (w + pad * 2, h + pad * 2), Image.BICUBIC)
+    img.paste(sh, (x - pad, y - pad + 4), sh)
+    tw, th = w // 2, h // 2
+    rng = _random.Random(41)
+    gx, gy = 22, 17
+    grid = [[rng.random() for _ in range(gx + 1)]
+            for _ in range(gy + 1)]
+    tile = Image.new("RGB", (tw, th))
+    tp = tile.load()
+    for yy in range(th):
+        v = yy / max(1, th - 1)
+        fy = v * gy
+        j = min(gy - 1, int(fy))
+        ty = fy - j
+        for xx in range(tw):
+            u = xx / max(1, tw - 1)
+            fx = u * gx
+            i = min(gx - 1, int(fx))
+            tx = fx - i
+            n = ((grid[j][i] * (1 - tx) + grid[j][i + 1] * tx)
+                 * (1 - ty)
+                 + (grid[j + 1][i] * (1 - tx)
+                    + grid[j + 1][i + 1] * tx) * ty)
+            e = min(u, 1 - u, v, 1 - v) / 0.16
+            e = max(0.0, min(1.0, e))
+            edge = 0.80 + 0.20 * (e * e * (3 - 2 * e))
+            du, dv = u - 0.5, v - 0.44
+            wear = max(0.0, 1.0 - (du * du + dv * dv) / 0.11)
+            f = (edge * (0.90 + 0.20 * n) * (1 + 0.20 * wear * wear)
+                 * (1 + 0.06 * (1 - (u * 0.6 + v * 0.4))))
+            g = rng.randint(-5, 5)
+            tp[xx, yy] = tuple(
+                max(0, min(255, int((base[k] + (deep[k] - base[k])
+                                     * (v * 0.35)) * f) + g))
+                for k in range(3))
+    tile = tile.resize((w, h), Image.BICUBIC)
+    noise = Image.effect_noise((w, h), 30).convert("RGB").point(
+        lambda q: 110 + (q - 128) // 4)
+    tile = ImageChops.multiply(tile, noise)
+    tile = tile.convert("RGBA")
+    mask = Image.new("L", (w, h), 0)
+    md = ImageDraw.Draw(mask)
+    md.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius,
+                         fill=255)
+    tile.putalpha(mask)
+    img.paste(tile, (x, y), tile)
+
+
+NP_PAD = 48
+NP_LX, NP_LW = 84, 800
+# render()'s panel geometry, recomputed from its constants:
+# py = M + ph_h + 44 + 300 + 46 with M=84, ph_h=500; ph = H-M-py
+NP_PY = 84 + 500 + 44 + 300 + 46
+NP_PH = 2160 - 84 - NP_PY
+
+
+def np_panel_tile(theme, np):
+    """The now-playing panel as a self-contained RGBA tile
+    (leather + stitching + card), drawn at tile origin so boardd's
+    music mode can paste it over a live frame between full
+    renders. render() pastes this same tile, so the full board
+    and the fast path can never drift apart."""
+    from PIL import Image, ImageDraw, ImageFilter
+    OX = OY = NP_PAD
+    LW = NP_LW
+    img = Image.new("RGBA", (LW + 2 * NP_PAD, NP_PH + 2 * NP_PAD),
+                    (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    THREAD = (224, 198, 154)
+    SHADOW = (0, 0, 0, 88)
+
+    def text(x, y, s, f, fill=(0, 0, 0), sh=None, so=None):
+        ox, oy = (3, 4) if so is None else so
+        d.text((x + ox, y + oy), s, font=f,
+               fill=SHADOW if sh is None else sh)
+        d.text((x, y), s, font=f, fill=fill)
+
+    def centered(cx, y, s, f, fill=(0, 0, 0)):
+        w = d.textlength(s, font=f)
+        d.text((cx - w / 2 + 3, y + 4), s, font=f, fill=SHADOW)
+        d.text((cx - w / 2, y), s, font=f, fill=fill)
+
+    def fit(s, size, max_w, rounded=True, bold=True, min_size=34,
+            weight=None):
+        while size > min_size:
+            f = font(size, rounded=rounded, bold=bold, weight=weight)
+            if d.textlength(s, font=f) <= max_w:
+                return f
+            size -= 4
+        return font(min_size, rounded=rounded, bold=bold,
+                    weight=weight)
+
+    # the leather base depends only on the theme -- cache it in
+    # np_cache so the 2s music-mode tick does not repay its
+    # per-pixel cost every time (bump the version if the leather
+    # recipe changes)
+    base = None
+    cache_p = os.path.join(HOME, "board", "np_cache",
+                           "leather_v1_%s.png" % theme)
+    try:
+        base = Image.open(cache_p).convert("RGBA")
+        if base.size != img.size:
+            base = None
+    except Exception:
+        base = None
+    if base is not None:
+        img.paste(base, (0, 0))
+        d = ImageDraw.Draw(img)
+    else:
+        leather_panel(img, theme, OX, OY, LW, NP_PH)
+        try:
+            os.makedirs(os.path.dirname(cache_p), exist_ok=True)
+            img.save(cache_p)
+        except Exception:
+            pass
+    stitched_on(d, OX, OY, LW, NP_PH, inset=30, color=THREAD)
+    # --- NOW PLAYING: the cover print takes the portrait's
+    # place on the leather panel (Boss's spec, 2026-11-30;
+    # composition from the 2026-12-01 preview). Typography is
+    # the board's standard cream-on-dark with shadow, NOT the
+    # portrait's deboss -- Boss found the tooled dark-on-
+    # leather text unreadable on the panel (2026-12-01). ---
+    CREAM_T = (240, 234, 218)
+    TAN_T = (224, 198, 154)
+    centered(OX + LW / 2, OY + 40,
+             "NOW PLAYING" if np["playing"] else "PAUSED",
+             font(44, rounded=True), CREAM_T)
+    cov = Image.open(np["cover"]).convert("RGB")
+    cov = cov.resize((540, 540), Image.LANCZOS)
+    bw_ = 16
+    ow_, oh_ = 540 + bw_ * 2, 540 + bw_ * 2
+    mg = 44
+    cv = Image.new("RGBA", (ow_ + mg * 2, oh_ + mg * 2),
+                   (0, 0, 0, 0))
+    cvd = ImageDraw.Draw(cv)
+    cvd.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                  fill=(240, 234, 218, 255))
+    cv.paste(cov, (mg + bw_, mg + bw_))
+    sx0, sy0 = mg - 24, mg - 24
+    sx1, sy1 = mg + ow_ + 24, mg + oh_ + 24
+    dash, gap = 26, 16
+    xx = sx0 + 30
+    while xx < sx1 - 30:
+        cvd.line([xx, sy0, min(xx + dash, sx1 - 30), sy0],
+                 fill=THREAD + (235,), width=5)
+        cvd.line([xx, sy1, min(xx + dash, sx1 - 30), sy1],
+                 fill=THREAD + (235,), width=5)
+        xx += dash + gap
+    yy = sy0 + 30
+    while yy < sy1 - 30:
+        cvd.line([sx0, yy, sx0, min(yy + dash, sy1 - 30)],
+                 fill=THREAD + (235,), width=5)
+        cvd.line([sx1, yy, sx1, min(yy + dash, sy1 - 30)],
+                 fill=THREAD + (235,), width=5)
+        yy += dash + gap
+    sh2 = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+    shd2 = ImageDraw.Draw(sh2)
+    shd2.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                   fill=(0, 0, 0, 165))
+    sh2 = sh2.filter(ImageFilter.GaussianBlur(16))
+    pcx, pcy = OX + LW / 2, OY + 130 + oh_ / 2
+    img.paste(sh2, (int(pcx - sh2.width / 2 + 10),
+                    int(pcy - sh2.height / 2 + 16)), sh2)
+    img.paste(cv, (int(pcx - cv.width / 2),
+                   int(pcy - cv.height / 2)), cv)
+    centered(OX + LW / 2, OY + 722, np["title"],
+             fit(np["title"], 64, LW - 110, rounded=True),
+             CREAM_T)
+    if np["artists"]:
+        centered(OX + LW / 2, OY + 722 + 86, np["artists"],
+                 fit(np["artists"], 48, LW - 110, rounded=True),
+                 TAN_T)
+    plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
+    pd_ = ImageDraw.Draw(plate)
+    pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
+                          fill=(43, 26, 16, 96))
+    plate = plate.filter(ImageFilter.GaussianBlur(10))
+    img.paste(plate, (OX + 75, OY + 838), plate)
+    bx0, bx1 = OX + 125, OX + LW - 125
+    by = OY + 916
+    frac = (np["position_ms"] / np["duration_ms"]
+            if np["duration_ms"] else 0.0)
+    d.rounded_rectangle([bx0, by, bx1, by + 16], radius=8,
+                        fill=(26, 15, 8))
+    if frac > 0:
+        d.rounded_rectangle(
+            [bx0, by, bx0 + (bx1 - bx0) * frac, by + 16],
+            radius=8, fill=(240, 205, 150))
+        d.ellipse([bx0 + (bx1 - bx0) * frac - 13, by - 5,
+                   bx0 + (bx1 - bx0) * frac + 13, by + 21],
+                  fill=(240, 205, 150))
+    text(bx0, by + 36, _fmt_ms(np["position_ms"]),
+         font(38, rounded=True), (240, 205, 150))
+    _tt = _fmt_ms(np["duration_ms"])
+    text(bx1 - d.textlength(_tt, font=font(38, rounded=True)),
+         by + 36, _tt, font(38, rounded=True), (240, 205, 150))
+    if np["album"] and np["album"] != np["title"]:
+        centered(OX + LW / 2, by + 28, np["album"],
+                 fit(np["album"], 36, (bx1 - bx0) - 190,
+                     rounded=True), TAN_T)
+    return img
+
+
+def np_tile_update(theme="auto"):
+    """boardd music-mode fast path: redraw ONLY the now-playing
+    panel over the current board.png and save it back. The tile
+    is tinted before pasting (the frame already carries the
+    tint; per-channel multiplication commutes with alpha
+    compositing, so the result matches a full render)."""
+    from PIL import Image
+    try:
+        np = now_playing()
+        if np is None:
+            return "no-music"
+        if theme == "auto":
+            theme = theme_for(weather())
+        tile = np_panel_tile(theme, np)
+        frame = Image.open(OUT).convert("RGB")
+        alpha = tile.split()[3]
+        tinted = night_tint(tile.convert("RGB"), theme)
+        frame.paste(tinted, (NP_LX - NP_PAD, NP_PY - NP_PAD), alpha)
+        frame.save(OUT)
+        return "tiled " + np["uri"]
+    except Exception as e:
+        return "error: %s" % e
 
 
 def render(theme="auto", wx=None, recipe=None, page=None):
@@ -797,71 +1100,6 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             d.rounded_rectangle([x, y, x + w - 1, y + h - 1], radius=radius,
                                 outline=outline, width=owidth)
 
-    def leather_panel(x, y, w, h, radius=48):
-        """Aged leather backing (Boss, 2026-11-29: lean into the
-        skeuomorphism -- leather with a patina). Value-noise
-        mottling and fine grain in a half-scale texture tile,
-        patina = darkened edges + a worn lighter center where
-        hands would rub, then a crisp grain pass at full size."""
-        from PIL import ImageChops
-        import random as _random
-        base = (124, 85, 57) if theme == "dark" else (160, 118, 82)
-        deep = (94, 61, 38) if theme == "dark" else (124, 86, 54)
-        pad = 44
-        sh = Image.new("RGBA", ((w + pad * 2) // 2, (h + pad * 2) // 2),
-                       (0, 0, 0, 0))
-        shd = ImageDraw.Draw(sh)
-        shd.rounded_rectangle([pad // 2, pad // 2 + 5, pad // 2 + w // 2,
-                               pad // 2 + 5 + h // 2], radius=radius // 2,
-                              fill=SHADOWC)
-        sh = sh.filter(ImageFilter.GaussianBlur(9)).resize(
-            (w + pad * 2, h + pad * 2), Image.BICUBIC)
-        img.paste(sh, (x - pad, y - pad + 4), sh)
-        tw, th = w // 2, h // 2
-        rng = _random.Random(41)
-        gx, gy = 22, 17
-        grid = [[rng.random() for _ in range(gx + 1)]
-                for _ in range(gy + 1)]
-        tile = Image.new("RGB", (tw, th))
-        tp = tile.load()
-        for yy in range(th):
-            v = yy / max(1, th - 1)
-            fy = v * gy
-            j = min(gy - 1, int(fy))
-            ty = fy - j
-            for xx in range(tw):
-                u = xx / max(1, tw - 1)
-                fx = u * gx
-                i = min(gx - 1, int(fx))
-                tx = fx - i
-                n = ((grid[j][i] * (1 - tx) + grid[j][i + 1] * tx)
-                     * (1 - ty)
-                     + (grid[j + 1][i] * (1 - tx)
-                        + grid[j + 1][i + 1] * tx) * ty)
-                e = min(u, 1 - u, v, 1 - v) / 0.16
-                e = max(0.0, min(1.0, e))
-                edge = 0.80 + 0.20 * (e * e * (3 - 2 * e))
-                du, dv = u - 0.5, v - 0.44
-                wear = max(0.0, 1.0 - (du * du + dv * dv) / 0.11)
-                f = (edge * (0.90 + 0.20 * n) * (1 + 0.20 * wear * wear)
-                     * (1 + 0.06 * (1 - (u * 0.6 + v * 0.4))))
-                g = rng.randint(-5, 5)
-                tp[xx, yy] = tuple(
-                    max(0, min(255, int((base[k] + (deep[k] - base[k])
-                                         * (v * 0.35)) * f) + g))
-                    for k in range(3))
-        tile = tile.resize((w, h), Image.BICUBIC)
-        noise = Image.effect_noise((w, h), 30).convert("RGB").point(
-            lambda q: 110 + (q - 128) // 4)
-        tile = ImageChops.multiply(tile, noise)
-        tile = tile.convert("RGBA")
-        mask = Image.new("L", (w, h), 0)
-        md = ImageDraw.Draw(mask)
-        md.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius,
-                             fill=255)
-        tile.putalpha(mask)
-        img.paste(tile, (x, y), tile)
-
     def bubbles(x, y, spots):
         for bx, by, r in spots:
             do.ellipse([x + bx - r, y + by - r, x + bx + r, y + by + r],
@@ -899,59 +1137,8 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         d.text((cx - w / 2, y), s, font=f, fill=fill)
 
     def stitched(x, y, w, h, inset=28, color=CREAM, radius=34):
-        # dashes walk the true rounded-rect path, corners
-        # included (the old version stopped short of every
-        # corner), over a darker groove pass so the thread sits
-        # IN the material (Boss, 2026-11-29: more prominent,
-        # better quality)
-        import math
-        x0, y0 = x + inset, y + inset
-        x1, y1 = x + w - inset, y + h - inset
-        r = min(radius, (x1 - x0) / 2, (y1 - y0) / 2)
-        pts = [(x0 + r, y0), (x1 - r, y0)]
-
-        def arc(cx, cy, a0, a1):
-            steps = max(6, int(r / 3))
-            for i in range(steps + 1):
-                a = math.radians(a0 + (a1 - a0) * i / steps)
-                pts.append((cx + r * math.cos(a),
-                            cy + r * math.sin(a)))
-
-        arc(x1 - r, y0 + r, -90, 0)
-        pts.append((x1, y1 - r))
-        arc(x1 - r, y1 - r, 0, 90)
-        pts.append((x0 + r, y1))
-        arc(x0 + r, y1 - r, 90, 180)
-        pts.append((x0, y0 + r))
-        arc(x0 + r, y0 + r, 180, 270)
-        dash, gap, wd = 34, 14, 6
-        groove = tuple(int(c * 0.5) for c in color)
-
-        def dash_walk(off, col):
-            on, remain = True, dash
-            for i in range(len(pts) - 1):
-                ax, ay = pts[i]
-                bx, by = pts[i + 1]
-                seg = math.hypot(bx - ax, by - ay)
-                if seg < 0.01:
-                    continue
-                t = 0.0
-                while t < seg:
-                    step = min(remain, seg - t)
-                    if on:
-                        d.line([ax + (bx - ax) * t / seg + off,
-                                ay + (by - ay) * t / seg + off,
-                                ax + (bx - ax) * (t + step) / seg + off,
-                                ay + (by - ay) * (t + step) / seg + off],
-                               fill=col, width=wd)
-                    t += step
-                    remain -= step
-                    if remain <= 0:
-                        on = not on
-                        remain = gap if not on else dash
-
-        dash_walk(1.5, groove)
-        dash_walk(0.0, color)
+        stitched_on(d, x, y, w, h, inset=inset, color=color,
+                    radius=radius)
 
     M = 84
     GAP = 46
@@ -1190,167 +1377,86 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     py = wy + 300 + 46
     ph = H - M - py
     THREAD = (224, 198, 154)
-    leather_panel(LX, py, LW, ph)
-    stitched(LX, py, LW, ph, inset=30, color=THREAD)
-    av = None
-    try:
-        av = Image.open(os.path.join(
-            HOME, "board",
-            "avatar_photo_" + ("night" if theme == "dark" else "day")
-            + ".webp")).convert("RGB")
-    except Exception:
-        av = None
     np = now_playing()
     if np is not None:
-        # --- NOW PLAYING: the cover print takes the portrait's
-        # place on the leather panel (Boss's spec, 2026-11-30;
-        # composition from the 2026-12-01 preview). Typography is
-        # the board's standard cream-on-dark with shadow, NOT the
-        # portrait's deboss -- Boss found the tooled dark-on-
-        # leather text unreadable on the panel (2026-12-01). ---
-        CREAM_T = (240, 234, 218)
-        TAN_T = (224, 198, 154)
-        centered(LX + LW / 2, py + 40,
-                 "NOW PLAYING" if np["playing"] else "PAUSED",
-                 font(44, rounded=True), CREAM_T)
-        cov = Image.open(np["cover"]).convert("RGB")
-        cov = cov.resize((540, 540), Image.LANCZOS)
-        bw_ = 16
-        ow_, oh_ = 540 + bw_ * 2, 540 + bw_ * 2
-        mg = 44
-        cv = Image.new("RGBA", (ow_ + mg * 2, oh_ + mg * 2),
-                       (0, 0, 0, 0))
-        cvd = ImageDraw.Draw(cv)
-        cvd.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
-                      fill=(240, 234, 218, 255))
-        cv.paste(cov, (mg + bw_, mg + bw_))
-        sx0, sy0 = mg - 24, mg - 24
-        sx1, sy1 = mg + ow_ + 24, mg + oh_ + 24
-        dash, gap = 26, 16
-        xx = sx0 + 30
-        while xx < sx1 - 30:
-            cvd.line([xx, sy0, min(xx + dash, sx1 - 30), sy0],
-                     fill=THREAD + (235,), width=5)
-            cvd.line([xx, sy1, min(xx + dash, sx1 - 30), sy1],
-                     fill=THREAD + (235,), width=5)
-            xx += dash + gap
-        yy = sy0 + 30
-        while yy < sy1 - 30:
-            cvd.line([sx0, yy, sx0, min(yy + dash, sy1 - 30)],
-                     fill=THREAD + (235,), width=5)
-            cvd.line([sx1, yy, sx1, min(yy + dash, sy1 - 30)],
-                     fill=THREAD + (235,), width=5)
-            yy += dash + gap
-        sh2 = Image.new("RGBA", cv.size, (0, 0, 0, 0))
-        shd2 = ImageDraw.Draw(sh2)
-        shd2.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
-                       fill=(0, 0, 0, 165))
-        sh2 = sh2.filter(ImageFilter.GaussianBlur(16))
-        pcx, pcy = LX + LW / 2, py + 130 + oh_ / 2
-        img.paste(sh2, (int(pcx - sh2.width / 2 + 10),
-                        int(pcy - sh2.height / 2 + 16)), sh2)
-        img.paste(cv, (int(pcx - cv.width / 2),
-                       int(pcy - cv.height / 2)), cv)
-        centered(LX + LW / 2, py + 722, np["title"],
-                 fit(np["title"], 64, LW - 110, rounded=True),
-                 CREAM_T)
-        if np["artists"]:
-            centered(LX + LW / 2, py + 722 + 86, np["artists"],
-                     fit(np["artists"], 48, LW - 110, rounded=True),
-                     TAN_T)
-        plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
-        pd_ = ImageDraw.Draw(plate)
-        pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
-                              fill=(43, 26, 16, 96))
-        plate = plate.filter(ImageFilter.GaussianBlur(10))
-        img.paste(plate, (LX + 75, py + 838), plate)
-        bx0, bx1 = LX + 125, LX + LW - 125
-        by = py + 916
-        frac = (np["position_ms"] / np["duration_ms"]
-                if np["duration_ms"] else 0.0)
-        d.rounded_rectangle([bx0, by, bx1, by + 16], radius=8,
-                            fill=(26, 15, 8))
-        if frac > 0:
-            d.rounded_rectangle(
-                [bx0, by, bx0 + (bx1 - bx0) * frac, by + 16],
-                radius=8, fill=(240, 205, 150))
-            d.ellipse([bx0 + (bx1 - bx0) * frac - 13, by - 5,
-                       bx0 + (bx1 - bx0) * frac + 13, by + 21],
-                      fill=(240, 205, 150))
-        text(bx0, by + 36, _fmt_ms(np["position_ms"]),
-             font(38, rounded=True), (240, 205, 150))
-        _tt = _fmt_ms(np["duration_ms"])
-        text(bx1 - d.textlength(_tt, font=font(38, rounded=True)),
-             by + 36, _tt, font(38, rounded=True), (240, 205, 150))
-        if np["album"] and np["album"] != np["title"]:
-            centered(LX + LW / 2, by + 28, np["album"],
-                     fit(np["album"], 36, (bx1 - bx0) - 190,
-                         rounded=True), TAN_T)
-    elif av is not None:
-        # the photo print: cream border, its stitch ring drawn on
-        # the same transparent canvas so the whole keepsake tilts
-        # together by a degree and a bit
-        bw_ = 16
-        ow_, oh_ = av.width + bw_ * 2, av.height + bw_ * 2
-        mg = 44
-        cv = Image.new("RGBA", (ow_ + mg * 2, oh_ + mg * 2), (0, 0, 0, 0))
-        cvd = ImageDraw.Draw(cv)
-        cvd.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
-                      fill=(240, 234, 218, 255))
-        cv.paste(av, (mg + bw_, mg + bw_))
-        sx0, sy0 = mg - 24, mg - 24
-        sx1, sy1 = mg + ow_ + 24, mg + oh_ + 24
-        dash, gap = 26, 16
-        xx = sx0 + 30
-        while xx < sx1 - 30:
-            cvd.line([xx, sy0, min(xx + dash, sx1 - 30), sy0],
-                     fill=THREAD + (235,), width=5)
-            cvd.line([xx, sy1, min(xx + dash, sx1 - 30), sy1],
-                     fill=THREAD + (235,), width=5)
-            xx += dash + gap
-        yy = sy0 + 30
-        while yy < sy1 - 30:
-            cvd.line([sx0, yy, sx0, min(yy + dash, sy1 - 30)],
-                     fill=THREAD + (235,), width=5)
-            cvd.line([sx1, yy, sx1, min(yy + dash, sy1 - 30)],
-                     fill=THREAD + (235,), width=5)
-            yy += dash + gap
-        sh2 = Image.new("RGBA", cv.size, (0, 0, 0, 0))
-        shd2 = ImageDraw.Draw(sh2)
-        shd2.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
-                       fill=(0, 0, 0, 165))
-        sh2 = sh2.filter(ImageFilter.GaussianBlur(16))
-        ang = 0.0
-        cvr = cv.rotate(ang, resample=Image.BICUBIC, expand=True)
-        shr = sh2.rotate(ang, resample=Image.BICUBIC, expand=True)
-        pcx, pcy = LX + LW / 2, py + 70 + oh_ / 2
-        img.paste(shr, (int(pcx - shr.width / 2 + 10),
-                        int(pcy - shr.height / 2 + 16)), shr)
-        img.paste(cvr, (int(pcx - cvr.width / 2),
-                        int(pcy - cvr.height / 2)), cvr)
-        # a smooth tooled nameplate recess first -- stamping
-        # over the grain is what made the name hard to read --
-        # then a crisp deboss: bright lip 2px below, near-black
-        # groove on top
-        plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
-        pd_ = ImageDraw.Draw(plate)
-        pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
-                              fill=(43, 26, 16, 96))
-        plate = plate.filter(ImageFilter.GaussianBlur(10))
-        img.paste(plate, (LX + 75, py + 838), plate)
-
-        def debossed(cxx, yy, s, f, dark, lite):
-            wtxt = d.textlength(s, font=f)
-            d.text((cxx - wtxt / 2, yy + 2), s, font=f, fill=lite)
-            d.text((cxx - wtxt / 2, yy), s, font=f, fill=dark)
-        debossed(LX + LW / 2, py + 866, "SECUNDO",
-                 font(84, rounded=True), (28, 17, 10), (224, 188, 132))
-        debossed(LX + LW / 2, py + 866 + 112, "your muse, on duty",
-                 font(46, rounded=True), (40, 25, 15), (206, 168, 114))
+        _tile = np_panel_tile(theme, np)
+        img.paste(_tile, (LX - NP_PAD, py - NP_PAD), _tile)
     else:
-        centered(LX + LW / 2, py + ph * 0.24, "S", font(360, rounded=True), CREAM)
-        centered(LX + LW / 2, py + ph * 0.60, "SECUNDO", font(84, rounded=True), CREAM)
-        centered(LX + LW / 2, py + ph * 0.60 + 118, "your muse, on duty", font(46, rounded=True), (232, 238, 220))
+        leather_panel(img, theme, LX, py, LW, ph)
+        stitched(LX, py, LW, ph, inset=30, color=THREAD)
+        av = None
+        try:
+            av = Image.open(os.path.join(
+                HOME, "board",
+                "avatar_photo_" + ("night" if theme == "dark" else "day")
+                + ".webp")).convert("RGB")
+        except Exception:
+            av = None
+        if av is not None:
+            # the photo print: cream border, its stitch ring drawn on
+            # the same transparent canvas so the whole keepsake tilts
+            # together by a degree and a bit
+            bw_ = 16
+            ow_, oh_ = av.width + bw_ * 2, av.height + bw_ * 2
+            mg = 44
+            cv = Image.new("RGBA", (ow_ + mg * 2, oh_ + mg * 2), (0, 0, 0, 0))
+            cvd = ImageDraw.Draw(cv)
+            cvd.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                          fill=(240, 234, 218, 255))
+            cv.paste(av, (mg + bw_, mg + bw_))
+            sx0, sy0 = mg - 24, mg - 24
+            sx1, sy1 = mg + ow_ + 24, mg + oh_ + 24
+            dash, gap = 26, 16
+            xx = sx0 + 30
+            while xx < sx1 - 30:
+                cvd.line([xx, sy0, min(xx + dash, sx1 - 30), sy0],
+                         fill=THREAD + (235,), width=5)
+                cvd.line([xx, sy1, min(xx + dash, sx1 - 30), sy1],
+                         fill=THREAD + (235,), width=5)
+                xx += dash + gap
+            yy = sy0 + 30
+            while yy < sy1 - 30:
+                cvd.line([sx0, yy, sx0, min(yy + dash, sy1 - 30)],
+                         fill=THREAD + (235,), width=5)
+                cvd.line([sx1, yy, sx1, min(yy + dash, sy1 - 30)],
+                         fill=THREAD + (235,), width=5)
+                yy += dash + gap
+            sh2 = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+            shd2 = ImageDraw.Draw(sh2)
+            shd2.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                           fill=(0, 0, 0, 165))
+            sh2 = sh2.filter(ImageFilter.GaussianBlur(16))
+            ang = 0.0
+            cvr = cv.rotate(ang, resample=Image.BICUBIC, expand=True)
+            shr = sh2.rotate(ang, resample=Image.BICUBIC, expand=True)
+            pcx, pcy = LX + LW / 2, py + 70 + oh_ / 2
+            img.paste(shr, (int(pcx - shr.width / 2 + 10),
+                            int(pcy - shr.height / 2 + 16)), shr)
+            img.paste(cvr, (int(pcx - cvr.width / 2),
+                            int(pcy - cvr.height / 2)), cvr)
+            # a smooth tooled nameplate recess first -- stamping
+            # over the grain is what made the name hard to read --
+            # then a crisp deboss: bright lip 2px below, near-black
+            # groove on top
+            plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
+            pd_ = ImageDraw.Draw(plate)
+            pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
+                                  fill=(43, 26, 16, 96))
+            plate = plate.filter(ImageFilter.GaussianBlur(10))
+            img.paste(plate, (LX + 75, py + 838), plate)
+
+            def debossed(cxx, yy, s, f, dark, lite):
+                wtxt = d.textlength(s, font=f)
+                d.text((cxx - wtxt / 2, yy + 2), s, font=f, fill=lite)
+                d.text((cxx - wtxt / 2, yy), s, font=f, fill=dark)
+            debossed(LX + LW / 2, py + 866, "SECUNDO",
+                     font(84, rounded=True), (28, 17, 10), (224, 188, 132))
+            debossed(LX + LW / 2, py + 866 + 112, "your muse, on duty",
+                     font(46, rounded=True), (40, 25, 15), (206, 168, 114))
+        else:
+            centered(LX + LW / 2, py + ph * 0.24, "S", font(360, rounded=True), CREAM)
+            centered(LX + LW / 2, py + ph * 0.60, "SECUNDO", font(84, rounded=True), CREAM)
+            centered(LX + LW / 2, py + ph * 0.60 + 118, "your muse, on duty", font(46, rounded=True), (232, 238, 220))
     if recipe:
         # ----- RECIPE MODE: left + center merge into one card -----
         X0 = MX
@@ -1859,5 +1965,11 @@ if __name__ == "__main__":
     pg = None
     if "--page" in sys.argv:
         pg = sys.argv[sys.argv.index("--page") + 1]
+    if "--np-state" in sys.argv:
+        print(json.dumps(now_playing()))
+        sys.exit(0)
+    if "--np-tile" in sys.argv:
+        print(np_tile_update(theme=th))
+        sys.exit(0)
     print("rendered (%s):" % th, render(theme=th, recipe=rc, page=pg))
     if "--show" in sys.argv: show()
