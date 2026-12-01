@@ -598,7 +598,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     d = ImageDraw.Draw(img)
     now = datetime.now()
     if recipe is None:
-        recipe = 16 <= now.hour < 20
+        recipe = 17 <= now.hour < 20
 
     # --- linen ground: an 8px weave cell (warp/weft shading) tiled into
     # a 240px tile with slubs and fibre flecks, then tiled over the page ---
