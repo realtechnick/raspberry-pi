@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""librespot --onevent hook for musepi: maintains /tmp/now_playing.json.
+"""librespot --onevent hook for musepi: maintains the
+now-playing state file under /run/musepi-np.
 
 Installed at /usr/local/bin/musepi-onevent.py and wired via ONEVENT
 in /etc/raspotify/conf. Runs as the raspotify service user on every
@@ -15,9 +16,13 @@ import os
 import time
 import urllib.request
 
-STATE = "/tmp/now_playing.json"
-LOG = "/tmp/onevent.log"
-COVER_DIR = "/tmp"
+# NOTE: raspotify runs with PrivateTmp=yes, so the service's /tmp is
+# a private namespace nobody else can see. State lives under /run
+# instead, which is shared and world-readable.
+BASE = "/run/musepi-np"
+STATE = BASE + "/now_playing.json"
+LOG = BASE + "/onevent.log"
+COVER_DIR = BASE
 
 
 def load_state():
@@ -36,6 +41,10 @@ def save_state(st):
 
 
 def main():
+    try:
+        os.makedirs(BASE, exist_ok=True)
+    except Exception:
+        pass
     env = os.environ
     ev = env.get("PLAYER_EVENT", "")
     now = time.time()
