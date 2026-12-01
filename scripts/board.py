@@ -1487,8 +1487,9 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 hl = i
         if hl < 0:
             hl = first_timed
-        for i, (t, title, note, place) in enumerate(day_schedule()):
-            rh = 196
+        rows = day_schedule()
+        rh = 196 if len(rows) <= 8 else max(176, 1720 // len(rows))
+        for i, (t, title, note, place) in enumerate(rows):
             if i == hl:
                 panel(MX + 28, y - 16, MW - 56, rh, PANEL_DEEP, HL_B,
                       radius=30, sheen=True)
