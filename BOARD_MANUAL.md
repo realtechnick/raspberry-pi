@@ -343,7 +343,7 @@ field is absent — the same per-field preference pattern as
 | Field | Shape | Notes |
 |---|---|---|
 | `title` | string | The day title line under THE DAY. |
-| `schedule` | list of `{"time", "label", "sub", "place"?}` | `time` like `"8:00 PM"`, or `""` for an ANYTIME row (never highlights). Highlight = most recent timed slot started; before the first slot, the first timed row lights as up-next. Optional `place` renders a location tag pill after the label (deep slate, cream text) — for out-of-house rows. |
+| `schedule` | list of `{"time", "label", "sub", "place"?}` | `time` like `"8:00 PM"`, or `""` for an ANYTIME row (never highlights). Highlight = most recent timed slot started; before the first slot, the first timed row lights as up-next. Optional `place` renders a location tag pill after the label (deep slate, cream text) — for out-of-house rows. Past 8 rows the row height compresses slightly (196 → as low as 176) so the day always fits the panel. |
 | `dayparts` | `{morning, midday, afternoon, evening, winddown}`, each `{"headline", "lines"[], "next_up"}` | Windows: morning 05–10 · midday 10–14 · afternoon 14–18 · evening 18–21 · winddown 21–05. `next_up` is carried but not currently rendered. |
 | `dinner` | `{"dish", "menu"[], "strip", "serves"}` | The heads-up box only — the full recipe lives in `recipe.json`. |
 
