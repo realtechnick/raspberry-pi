@@ -31,17 +31,23 @@ OUT = os.path.join(HOME, "board", "board.png")
 # black stays black; nothing is lifted. ~/board/tint_override
 # containing "off" disables it.
 TINT_FACTORS = (1.0, 0.68, 0.44)
+# Day factor (Boss, 2026-12-01): the full night cut was being
+# applied around the clock, ambering the daytime board. The
+# light theme now gets only a whisper of warmth -- the panel
+# still leans cool, so not quite zero.
+TINT_DAY = (1.0, 0.94, 0.86)
 
 
-def night_tint(img):
+def night_tint(img, theme="dark"):
     try:
         with open(os.path.join(HOME, "board", "tint_override")) as f:
             if f.read().strip() == "off":
                 return img
     except Exception:
         pass
+    factors = TINT_DAY if theme == "light" else TINT_FACTORS
     lut = []
-    for fct in TINT_FACTORS:
+    for fct in factors:
         lut += [min(255, int(i * fct)) for i in range(256)]
     return img.convert("RGB").point(lut)
 XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
@@ -1005,7 +1011,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         centered(W / 2, H - 76, vt, font(32), SOFT)
         img = Image.alpha_composite(img.convert("RGBA"),
                                     over).convert("RGB")
-        night_tint(img).save(OUT)
+        night_tint(img, theme).save(OUT)
         return OUT
 
     # ---------- LEFT: clock plaque ----------
@@ -1649,7 +1655,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     fw = font(32, rounded=True)
     centered(W / 2, H - 76, vt, fw, SOFT)
     img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
-    night_tint(img).save(OUT)
+    night_tint(img, theme).save(OUT)
     return OUT
 
 def sway_env():
