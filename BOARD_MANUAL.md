@@ -116,8 +116,23 @@ deboss proved unreadable here -- Boss, 2026-12-01), and a
 nameplate recess holding a gold progress bar
 with elapsed / total times and the album name centered (suppressed
 when it duplicates the title). When playback ends, the portrait
-returns on the next render cycle. The swap lives in the shared
-left column, so it appears in recipe mode too.
+returns (immediately -- see music mode below). The swap lives in
+the shared left column, so it appears in recipe mode too.
+
+**Music mode (boardd fast path, added 2026-12-01):** the 30s full
+cycle left the card visibly stale (cover lagging track changes,
+progress leaping), so while music plays, boardd polls
+`board.py --np-state` every ~2s and, on a track change or while
+playing, runs `board.py --np-tile`: the panel alone is rebuilt by
+`np_panel_tile()` -- the SAME builder render() pastes, so the two
+paths cannot drift -- tinted, composited over the current
+board.png, and swapped with the usual etiquette (measured
+cadence on the Pi: ~3s). The leather base is cached per theme in
+`~/board/np_cache/leather_v1_<theme>.png` (bump the version if
+the leather recipe changes). A paused track tiles only on state
+change; when playback stops, boardd forces an immediate full
+render so the portrait returns within seconds. Failed state
+reads are treated as unknown, never as "stopped".
 
 **Data source**: `board.py`'s `now_playing()` shells out to
 `~/soloist/soloist ctl now --json` each render (4s timeout). The
