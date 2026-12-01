@@ -110,8 +110,10 @@ The portrait panel is dual-mode. While Spotify is playing through
 the Pi, the Secundo portrait is replaced by a **now-playing card**
 in the same leather keepsake language: the album cover as a
 stitched print (cream border, stitch ring, drop shadow), a
-debossed NOW PLAYING kicker (PAUSED when paused), debossed title
-and artists, and a nameplate recess holding a gold progress bar
+NOW PLAYING kicker (PAUSED when paused), title and artists in the
+board's standard cream/tan type with shadow (the portrait's
+deboss proved unreadable here -- Boss, 2026-12-01), and a
+nameplate recess holding a gold progress bar
 with elapsed / total times and the album name centered (suppressed
 when it duplicates the title). When playback ends, the portrait
 returns on the next render cycle. The swap lives in the shared
