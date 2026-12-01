@@ -104,6 +104,46 @@ margin 84, gap 46. Left column 800 wide, middle 1380, right 1400.
 **Footer**: `musepi · main board v0.5 · memory available NNN MB · cpu NN°C`
 — live vitals, read on the Pi at render time.
 
+### 2.1a Now-playing card (portrait swap, added 2026-12-01)
+
+The portrait panel is dual-mode. While Spotify is playing through
+the Pi, the Secundo portrait is replaced by a **now-playing card**
+in the same leather keepsake language: the album cover as a
+stitched print (cream border, stitch ring, drop shadow), a
+debossed NOW PLAYING kicker (PAUSED when paused), debossed title
+and artists, and a nameplate recess holding a gold progress bar
+with elapsed / total times and the album name centered (suppressed
+when it duplicates the title). When playback ends, the portrait
+returns on the next render cycle. The swap lives in the shared
+left column, so it appears in recipe mode too.
+
+**Data source**: `board.py`'s `now_playing()` shells out to
+`~/soloist/soloist ctl now --json` each render (4s timeout). The
+card shows only when the state is playing/paused AND the device
+is active AND a cover is cached; any failure reads as "not
+playing" and the portrait shows -- the card can never wedge the
+board. Position is extrapolated from the snapshot timestamp while
+playing and clamped to the duration. Covers download once per
+track into `~/board/np_cache/<track-id>.jpg` (640px "large").
+
+**The player is Spotify Soloist** (Spotify's official headless
+client), NOT librespot/Raspotify: Spotify's key-delivery change
+(librespot issue #1649) permanently blocks audio keys for this
+account class -- `error audio key 0 1` on every track, no fix.
+Soloist runs as a user service (`soloist.service`, name `musepi`,
+WebSocket API on 127.0.0.1, port in `~/.local/share/soloist/
+ws.port`), authenticated with Boss's personal Soloist API key
+(stored by `soloist setup-api-key`; never in git or chat). Audio
+runs through PipeWire/WirePlumber (user services) with the
+default sink set to the HDMI node (`wpctl set-default` -- the
+analog sink is the wrong default). Raspotify is stopped and
+retired (disable at boot still owed: `sudo systemctl disable
+raspotify`). Soloist builds expire 90 days after build date --
+this build (v1.4.0.31, built 2026-12-01) needs a refresh by
+~2027-03-01: re-download `soloist_release_arm64.tar.gz` from
+soloist-builds.spotifycdn.com into `~/soloist/` and restart the
+user service (no sudo; the API key persists).
+
 ### 2.2 Recipe mode (dinner page)
 
 During the dinner window the middle and right columns merge into one
