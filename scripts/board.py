@@ -198,6 +198,86 @@ def weather():
         return None
 
 
+def day_outline():
+    """The day's editorial content, filled in at
+    ~/board/day_outline.json; None when the file is missing or
+    malformed (the built-in day in code is then used).
+
+    The second Maddy-facing seam, after recipe.json: a day is DATA,
+    not code. Fields, each optional: title; schedule[] ({time, label,
+    sub} -- empty time = an anytime row); dayparts {morning, midday,
+    afternoon, evening, winddown} each {headline, lines[], next_up};
+    dinner {dish, menu[], strip, serves}. Filling them in takes no
+    code change, no GitHub push, and no approval."""
+    try:
+        p = os.path.join(os.path.expanduser("~"), "board",
+                         "day_outline.json")
+        with open(p) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def now_block(hour):
+    base = _builtin_now_block(hour)
+    o = day_outline()
+    if not o:
+        return base
+    if 5 <= hour < 10:
+        key = "morning"
+    elif 10 <= hour < 14:
+        key = "midday"
+    elif 14 <= hour < 18:
+        key = "afternoon"
+    elif 18 <= hour < 21:
+        key = "evening"
+    else:
+        key = "winddown"
+    dp = (o.get("dayparts") or {}).get(key)
+    if not dp:
+        return base
+    return (base[0], dp.get("headline", base[1]),
+            dp.get("lines", base[2]), dp.get("next_up", base[3]))
+
+
+def day_schedule():
+    o = day_outline()
+    rows = (o or {}).get("schedule")
+    if not rows:
+        return SCHEDULE
+    out = []
+    for r in rows:
+        if isinstance(r, dict):
+            out.append((r.get("time", ""), r.get("label", ""),
+                        r.get("sub", "")))
+        else:
+            out.append(tuple(r))
+    return out
+
+
+def day_title():
+    o = day_outline()
+    return (o or {}).get("title") or "Saturday \u2014 Leftovers & recovery"
+
+
+BUILTIN_DINNER = {
+    "dish": "Leftovers, plated",
+    "menu": ["Turkey & gravy, reheated", "Mashed potatoes, encore",
+             "Broccoli, fresh-steamed"],
+    "strip": "Reheat 5:45 \u00b7 plate 6:00 \u00b7 zero heroics",
+    "serves": "Serves about 6:00 PM \u2014 the no-cooking edition",
+}
+
+
+def day_dinner():
+    d = dict(BUILTIN_DINNER)
+    od = (day_outline() or {}).get("dinner") or {}
+    for k in d:
+        if od.get(k):
+            d[k] = od[k]
+    return d
+
+
 SCHEDULE = [
     ("10:15 AM", "Morning briefing", "The day, pulled together"),
     ("12:00 PM", "Leftover lunch", "The fridge is full; graze freely"),
@@ -210,7 +290,7 @@ SCHEDULE = [
 ]
 
 
-def now_block(hour):
+def _builtin_now_block(hour):
     if 5 <= hour < 10:
         return ("MORNING", "A slow Saturday",
                 ["Recovery rules: water first, food second.",
@@ -1380,8 +1460,8 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         panel(MX, M, MW, H - 2 * M, PANEL_T, PANEL_B, radius=48)
         leaf(MX + 56, M + 84, 54, SAGE_DEEP)
         text(MX + 128, M + 44, "THE DAY", font(T_H2, rounded=True), SAGE_DEEP)
-        text(MX + 56, M + 122, "Saturday \u2014 Leftovers & recovery",
-             fit("Saturday \u2014 Leftovers & recovery", T_TITLE, MW - 112, rounded=True), INK)
+        text(MX + 56, M + 122, day_title(),
+             fit(day_title(), T_TITLE, MW - 112, rounded=True), INK)
         d.line([MX + 56, M + 222, MX + MW - 56, M + 222], fill=LINE, width=4)
         d.line([MX + 56, M + 234, MX + MW - 56, M + 234], fill=LINE, width=2)
         y = M + 272
@@ -1391,7 +1471,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         now_min = now.hour * 60 + now.minute
         hl = -1
         first_timed = -1
-        for i, (t, _t2, _n2) in enumerate(SCHEDULE):
+        for i, (t, _t2, _n2) in enumerate(day_schedule()):
             if not t:
                 continue
             if first_timed < 0:
@@ -1403,7 +1483,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 hl = i
         if hl < 0:
             hl = first_timed
-        for i, (t, title, note) in enumerate(SCHEDULE):
+        for i, (t, title, note) in enumerate(day_schedule()):
             rh = 196
             if i == hl:
                 panel(MX + 28, y - 16, MW - 56, rh, PANEL_DEEP, HL_B,
@@ -1500,8 +1580,8 @@ def render(theme="auto", wx=None, recipe=None, page=None):
               grad=(colf(ry), colf(ry + dh)))
         bubbles(RX, ry, [(RW - 90, dh - 80, 24), (66, 84, 18)])
         text(RX + 56, ry + 40, "TONIGHT'S DINNER", font(T_SMALL, rounded=True), (238, 243, 228))
-        text(RX + 56, ry + 104, "Leftovers, plated", font(T_H1, rounded=True), CREAM)
-        menu = ["Turkey & gravy, reheated", "Mashed potatoes, encore", "Broccoli, fresh-steamed"]
+        text(RX + 56, ry + 104, day_dinner()["dish"], font(T_H1, rounded=True), CREAM)
+        menu = day_dinner()["menu"]
         my = ry + 226
         for mitem in menu:
             leaf(RX + 62, my + 32, 40, CREAM)
@@ -1509,10 +1589,10 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             my += 80
         d.line([RX + 56, ry + 506, RX + RW - 56, ry + 506],
                fill=lerp(SAGE_B, CREAM, 0.35), width=3)
-        strip = "Reheat 5:45 \u00b7 plate 6:00 \u00b7 zero heroics"
+        strip = day_dinner()["strip"]
         text(RX + 56, ry + 540, strip,
              fit(strip, T_BODY, RW - 112, rounded=True, bold=False), (240, 244, 232))
-        serves = "Serves about 6:00 PM \u2014 the no-cooking edition"
+        serves = day_dinner()["serves"]
         f_sv = fit(serves, T_BODY, RW - 112, rounded=True, bold=False)
         text(RX + 56, ry + dh - 96, serves, f_sv, (232, 238, 220))
         if has_pan:
