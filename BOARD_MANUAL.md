@@ -114,8 +114,9 @@ NOW PLAYING kicker (PAUSED when paused), title and artists in the
 board's standard cream/tan type with shadow (the portrait's
 deboss proved unreadable here -- Boss, 2026-12-01), and a
 nameplate recess holding a gold progress bar
-with elapsed / total times and the album name centered (suppressed
-when it duplicates the title). Overlong lines follow Boss's rule:
+with elapsed / total times (the album name used to ride between
+the times; Boss had it dropped 2026-12-01 -- it read as
+placeholder text). Overlong lines follow Boss's rule:
 fit() shrinks the font, and a line still too wide at the minimum
 size is truncated with ".." (`fit_trunc`) so nothing ever spills
 past the stitching. The nameplate recess is drawn BEFORE the text
