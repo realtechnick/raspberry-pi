@@ -957,10 +957,8 @@ def np_panel_tile(theme, np):
     _tt = _fmt_ms(np["duration_ms"])
     text(bx1 - d.textlength(_tt, font=font(38, rounded=True)),
          by + 36, _tt, font(38, rounded=True), (240, 205, 150))
-    if np["album"] and np["album"] != np["title"]:
-        _al, _alf = fit_trunc(np["album"], 36, (bx1 - bx0) - 190,
-                              rounded=True)
-        centered(OX + LW / 2, by + 28, _al, _alf, TAN_T)
+    # no album line: Boss had it dropped (2026-12-01) -- it read
+    # as placeholder text ("Temporary Time") between the times
     return img
 
 
