@@ -115,7 +115,13 @@ board's standard cream/tan type with shadow (the portrait's
 deboss proved unreadable here -- Boss, 2026-12-01), and a
 nameplate recess holding a gold progress bar
 with elapsed / total times and the album name centered (suppressed
-when it duplicates the title). When playback ends, the portrait
+when it duplicates the title). Overlong lines follow Boss's rule:
+fit() shrinks the font, and a line still too wide at the minimum
+size is truncated with ".." (`fit_trunc`) so nothing ever spills
+past the stitching. The nameplate recess is drawn BEFORE the text
+lines with its top at OY+862 -- at OY+838 its blurred edge painted
+a dark band across the artists' descenders (both fixed
+2026-12-01, Boss's photo report). When playback ends, the portrait
 returns (immediately -- see music mode below). The swap lives in
 the shared left column, so it appears in recipe mode too.
 
