@@ -147,16 +147,27 @@ def full_cycle():
     do_swap()
 
 
+SOLOIST = os.path.join(HOME, "soloist", "soloist")
+
+
 def np_state():
-    """Playback state from board.py: a dict while a track is
-    loaded, None when nothing is playing, False when the read
-    itself failed (unknown — callers must not treat a failed read
-    as 'stopped')."""
+    """Playback state, read straight from Soloist's ctl (a full
+    board.py subprocess per poll cost ~1s of the cadence --
+    Boss measured ~6s effective, 2026-12-01). A dict while a
+    track is loaded, None when nothing is loaded, False when the
+    read itself failed (unknown — callers must not treat a
+    failed read as 'stopped')."""
     try:
-        out = subprocess.run([sys.executable, BOARD, "--np-state"],
-                             capture_output=True, text=True, timeout=10)
+        out = subprocess.run([SOLOIST, "ctl", "now", "--json"],
+                             capture_output=True, text=True, timeout=6)
         st = json.loads(out.stdout.strip() or "null")
-        return st if isinstance(st, dict) else None
+        if not isinstance(st, dict):
+            return None
+        item = st.get("item")
+        if not isinstance(item, dict):
+            return None
+        return {"uri": item.get("uri") or "",
+                "playing": st.get("status") == "playing"}
     except Exception:
         return False
 
@@ -194,12 +205,12 @@ def main():
                     due = st.get("playing") and now - last_tile >= 2
                     if changed or due:
                         if not pulse_running():
+                            last_tile = time.time()
                             subprocess.run(
                                 [sys.executable, BOARD, "--np-tile"]
                                 + theme_arg(),
                                 capture_output=True, timeout=30)
                             do_swap()
-                            last_tile = time.time()
                             if changed and st.get("uri") != last_uri:
                                 log("np tile: " + str(st.get("uri")))
                             last_uri = st.get("uri")
