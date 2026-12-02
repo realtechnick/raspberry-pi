@@ -927,20 +927,20 @@ def np_panel_tile(theme, np):
     # the nameplate recess goes down BEFORE the text lines and
     # lower than it was: at OY+838 its blurred top edge painted a
     # dark band over the artists' descenders (Boss, 2026-12-01)
-    plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
+    plate = Image.new("RGBA", (LW - 150, 210), (0, 0, 0, 0))
     pd_ = ImageDraw.Draw(plate)
-    pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
+    pd_.rounded_rectangle([0, 0, LW - 151, 209], radius=40,
                           fill=(43, 26, 16, 96))
     plate = plate.filter(ImageFilter.GaussianBlur(10))
-    img.paste(plate, (OX + 75, OY + 862), plate)
+    img.paste(plate, (OX + 75, OY + 888), plate)
     _t, _tf = fit_trunc(np["title"], 64, LW - 110, rounded=True)
-    centered(OX + LW / 2, OY + 722, _t, _tf, CREAM_T)
+    centered(OX + LW / 2, OY + 746, _t, _tf, CREAM_T)
     if np["artists"]:
         _a, _af = fit_trunc(np["artists"], 48, LW - 110,
                             rounded=True)
-        centered(OX + LW / 2, OY + 722 + 86, _a, _af, TAN_T)
+        centered(OX + LW / 2, OY + 746 + 86, _a, _af, TAN_T)
     bx0, bx1 = OX + 125, OX + LW - 125
-    by = OY + 940
+    by = OY + 962
     frac = (np["position_ms"] / np["duration_ms"]
             if np["duration_ms"] else 0.0)
     d.rounded_rectangle([bx0, by, bx1, by + 16], radius=8,
@@ -982,7 +982,7 @@ def np_tile_update(theme="auto"):
         alpha = tile.split()[3]
         tinted = night_tint(tile.convert("RGB"), theme)
         frame.paste(tinted, (NP_LX - NP_PAD, NP_PY - NP_PAD), alpha)
-        frame.save(OUT)
+        frame.save(OUT, compress_level=1)
         return "tiled " + np["uri"]
     except Exception as e:
         return "error: %s" % e
