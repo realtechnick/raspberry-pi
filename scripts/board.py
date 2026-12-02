@@ -840,6 +840,17 @@ def np_panel_tile(theme, np):
         return font(min_size, rounded=rounded, bold=bold,
                     weight=weight)
 
+    def fit_trunc(s, size, max_w, **kw):
+        """fit() plus Boss's overflow rule (2026-12-01): a line
+        still too wide at the minimum size is cut off with '..'
+        so it never spills past the stitching."""
+        f = fit(s, size, max_w, **kw)
+        if d.textlength(s, font=f) <= max_w:
+            return s, f
+        while s and d.textlength(s + "..", font=f) > max_w:
+            s = s[:-1]
+        return (s.rstrip() + "..") if s else "..", f
+
     # the leather base depends only on the theme -- cache it in
     # np_cache so the 2s music-mode tick does not repay its
     # per-pixel cost every time (bump the version if the leather
@@ -913,21 +924,23 @@ def np_panel_tile(theme, np):
                     int(pcy - sh2.height / 2 + 16)), sh2)
     img.paste(cv, (int(pcx - cv.width / 2),
                    int(pcy - cv.height / 2)), cv)
-    centered(OX + LW / 2, OY + 722, np["title"],
-             fit(np["title"], 64, LW - 110, rounded=True),
-             CREAM_T)
-    if np["artists"]:
-        centered(OX + LW / 2, OY + 722 + 86, np["artists"],
-                 fit(np["artists"], 48, LW - 110, rounded=True),
-                 TAN_T)
+    # the nameplate recess goes down BEFORE the text lines and
+    # lower than it was: at OY+838 its blurred top edge painted a
+    # dark band over the artists' descenders (Boss, 2026-12-01)
     plate = Image.new("RGBA", (LW - 150, 236), (0, 0, 0, 0))
     pd_ = ImageDraw.Draw(plate)
     pd_.rounded_rectangle([0, 0, LW - 151, 235], radius=40,
                           fill=(43, 26, 16, 96))
     plate = plate.filter(ImageFilter.GaussianBlur(10))
-    img.paste(plate, (OX + 75, OY + 838), plate)
+    img.paste(plate, (OX + 75, OY + 862), plate)
+    _t, _tf = fit_trunc(np["title"], 64, LW - 110, rounded=True)
+    centered(OX + LW / 2, OY + 722, _t, _tf, CREAM_T)
+    if np["artists"]:
+        _a, _af = fit_trunc(np["artists"], 48, LW - 110,
+                            rounded=True)
+        centered(OX + LW / 2, OY + 722 + 86, _a, _af, TAN_T)
     bx0, bx1 = OX + 125, OX + LW - 125
-    by = OY + 916
+    by = OY + 940
     frac = (np["position_ms"] / np["duration_ms"]
             if np["duration_ms"] else 0.0)
     d.rounded_rectangle([bx0, by, bx1, by + 16], radius=8,
@@ -945,9 +958,9 @@ def np_panel_tile(theme, np):
     text(bx1 - d.textlength(_tt, font=font(38, rounded=True)),
          by + 36, _tt, font(38, rounded=True), (240, 205, 150))
     if np["album"] and np["album"] != np["title"]:
-        centered(OX + LW / 2, by + 28, np["album"],
-                 fit(np["album"], 36, (bx1 - bx0) - 190,
-                     rounded=True), TAN_T)
+        _al, _alf = fit_trunc(np["album"], 36, (bx1 - bx0) - 190,
+                              rounded=True)
+        centered(OX + LW / 2, by + 28, _al, _alf, TAN_T)
     return img
 
 
