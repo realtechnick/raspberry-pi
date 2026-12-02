@@ -119,9 +119,11 @@ when it duplicates the title). Overlong lines follow Boss's rule:
 fit() shrinks the font, and a line still too wide at the minimum
 size is truncated with ".." (`fit_trunc`) so nothing ever spills
 past the stitching. The nameplate recess is drawn BEFORE the text
-lines with its top at OY+862 -- at OY+838 its blurred edge painted
+lines with its top at OY+888 -- at OY+838 its blurred edge painted
 a dark band across the artists' descenders (both fixed
-2026-12-01, Boss's photo report). When playback ends, the portrait
+2026-12-01, Boss's photo report). The title/artists cluster sits
+24px lower than the original layout, centered between the cover
+print and the timeline (Boss, same evening). When playback ends, the portrait
 returns (immediately -- see music mode below). The swap lives in
 the shared left column, so it appears in recipe mode too.
 
@@ -132,8 +134,14 @@ progress leaping), so while music plays, boardd polls
 playing, runs `board.py --np-tile`: the panel alone is rebuilt by
 `np_panel_tile()` -- the SAME builder render() pastes, so the two
 paths cannot drift -- tinted, composited over the current
-board.png, and swapped with the usual etiquette (measured
-cadence on the Pi: ~3s). The leather base is cached per theme in
+board.png, and swapped with the usual etiquette. Cadence on the
+Pi measured honestly at ~4.5s per tile (2026-12-01, after
+boardd switched to reading Soloist's ctl directly and anchoring
+the 2s gate to tile start; the tile subprocess itself -- Python
+startup, 4K frame decode, PNG save -- is the floor). An earlier
+"~3s" figure was a misread of 6s-spaced mtimes; the pre-fix
+cadence was ~6s. A persistent in-daemon tile builder could
+reach ~2s if ever wanted. The leather base is cached per theme in
 `~/board/np_cache/leather_v1_<theme>.png` (bump the version if
 the leather recipe changes). A paused track tiles only on state
 change; when playback stops, boardd forces an immediate full
