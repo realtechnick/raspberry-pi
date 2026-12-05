@@ -28,6 +28,7 @@
 #include <cairo/cairo.h>
 
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
 
 #define BW 1920
 #define BH 1080
@@ -37,6 +38,8 @@
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct zwlr_layer_shell_v1 *layer_shell;
+static struct wp_viewporter *viewporter;
+static struct wp_viewport *viewport;
 static struct wl_surface *surface;
 static struct zwlr_layer_surface_v1 *layer_surface;
 static bool configured;
@@ -290,7 +293,6 @@ static void draw_frame(void) {
                      + (t1.tv_nsec - t0.tv_nsec) / 1e6;
     draw_ms_count++;
     b->busy = true;
-    wl_surface_set_buffer_scale(surface, 2);
     wl_surface_attach(surface, b->wlbuf, 0, 0);
     struct wl_callback *cb = wl_surface_frame(surface);
     wl_callback_add_listener(cb, &frame_listener, NULL);
@@ -336,6 +338,9 @@ static void registry_global(void *data, struct wl_registry *reg,
     else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0)
         layer_shell = wl_registry_bind(
             reg, name, &zwlr_layer_shell_v1_interface, 1);
+    else if (strcmp(iface, wp_viewporter_interface.name) == 0)
+        viewporter = wl_registry_bind(reg, name,
+                                      &wp_viewporter_interface, 1);
 }
 static void registry_remove(void *data, struct wl_registry *reg,
                             uint32_t name) {
@@ -379,11 +384,20 @@ int main(void) {
     struct wl_registry *reg = wl_display_get_registry(display);
     wl_registry_add_listener(reg, &registry_listener, NULL);
     wl_display_roundtrip(display);
-    if (!compositor || !shm || !layer_shell) {
+    if (!compositor || !shm || !layer_shell || !viewporter) {
         fprintf(stderr, "snowd: missing globals\n");
         return 1;
     }
     surface = wl_compositor_create_surface(compositor);
+    /* The buffer is 1920x1080 and must cover the whole 4K
+     * output. wl_surface_set_buffer_scale did NOT achieve that
+     * under sway/wlroots for this layer surface — the snow
+     * rendered 1:1 in the top-left quadrant (Boss's report,
+     * 2026-12-04). The viewporter destination is the explicit
+     * mechanism: it fixes the surface's logical size at
+     * 3840x2160 and the compositor scales the buffer into it. */
+    viewport = wp_viewporter_get_viewport(viewporter, surface);
+    wp_viewport_set_destination(viewport, 3840, 2160);
     layer_surface = zwlr_layer_shell_v1_get_layer_surface(
         layer_shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
         "snow");
@@ -403,10 +417,8 @@ int main(void) {
      * output at configure time but the composited result still
      * landed at buffer size — the surface never actually scaled
      * (Boss's report, 2026-12-04: snow in the top-left quadrant
-     * only). The scale is also re-asserted on every commit in
-     * draw_frame. */
+     * only). Scaling is the viewport's job (above). */
     zwlr_layer_surface_v1_set_size(layer_surface, 3840, 2160);
-    wl_surface_set_buffer_scale(surface, 2);
     wl_surface_commit(surface);
 
     while (wl_display_dispatch(display) >= 0) {
