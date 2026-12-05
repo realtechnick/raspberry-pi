@@ -82,8 +82,11 @@ def draw_strands(img, theme="dark", phase=0):
     drawing before the tint, since per-channel scaling commutes
     with alpha compositing. Bulb k wears BULB_COLS[(k + phase) % 4],
     so stepping phase rotates the colors along the strand. Only
-    touches the top STRIP_H rows, which is what lets boardd's
-    lights ticker rebuild just that strip once a second."""
+    touches the top STRIP_H rows. NOTE (2026-12-05): this is now
+    the reference implementation only — the live strands are
+    drawn by lightsd (snow/lightsd.c), a cairo port of this
+    function; render() no longer calls it. Keep the two in sync
+    if the art ever changes."""
     from PIL import Image, ImageDraw, ImageFilter
     wire = tint_rgb((22, 42, 26), theme)
     cols = [tint_rgb(c, theme) for c in BULB_COLS]
@@ -2174,16 +2177,16 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
     img = night_tint(img, theme)
     if xmas:
-        # boardd's lights ticker animates the strands over this
-        # lights-free strip; it also needs the resolved theme to
-        # pre-tint the bulb colors the same way.
+        # The string lights are NOT drawn here any more: lightsd
+        # (a layer-shell overlay client, snow/lightsd.c) owns the
+        # strands and animates them live. The render only records
+        # the resolved theme, which lightsd reads to pre-tint its
+        # bulb colors the same way the board is tinted.
         try:
             with open(THEME_NOW, "w") as f:
                 f.write(theme)
-            img.crop((0, 0, W, STRIP_H)).save(STRIP_OUT)
         except Exception:
             pass
-        draw_strands(img, theme, phase=int(time.time()) % 4)
     img.save(OUT)
     return OUT
 
