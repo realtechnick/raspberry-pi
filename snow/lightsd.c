@@ -66,6 +66,13 @@ static int drawn_phase = -1;
 static int frame_outstanding;
 static int cur_gen;
 static uint32_t last_frame_wall;
+/* output-cycle hardening (2026-12-05 evening): a stall that
+ * survives one re-arm means the surface itself is orphaned —
+ * sway neither presents it nor sent closed (the 3 PM wake:
+ * processes healthy, nothing on screen). Escalate to a full
+ * surface recreation. stall_rearms resets on any live frame. */
+static int stall_rearms;
+static uint32_t surface_created_wall;
 static uint32_t wall_now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -310,6 +317,7 @@ static void frame_done(void *data, struct wl_callback *cb,
     if ((int)(intptr_t)data != cur_gen)
         return; /* stale chain retired by a watchdog re-arm */
     frame_outstanding = 0;
+    stall_rearms = 0;
     if ((int)(time(NULL) % 4) != drawn_phase)
         draw_and_commit();
     else {
@@ -334,6 +342,7 @@ static void layer_configure(void *data,
     if (!configured) {
         configured = true;
         last_frame_wall = wall_now_ms();
+        stall_rearms = 0;
         fprintf(stderr, "lightsd: configured %ux%u\n", w, h);
         draw_and_commit();
     }
@@ -479,6 +488,7 @@ int main(int argc, char **argv) {
             zwlr_layer_surface_v1_set_size(layer_surface, SW, SH);
             wl_surface_commit(surface);
             wl_display_flush(display);
+            surface_created_wall = wall_now_ms();
         }
         if (surface_closed) {
             zwlr_layer_surface_v1_destroy(layer_surface);
@@ -496,14 +506,34 @@ int main(int argc, char **argv) {
             continue;
         }
         wait_ms(display, 250);
+        if (layer_surface && !configured && !surface_closed
+            && wall_now_ms() - surface_created_wall > 5000) {
+            /* created but never configured and never closed:
+             * a hung surface — recreate it */
+            fprintf(stderr, "lightsd: never configured, "
+                            "recreating\n");
+            surface_closed = 1;
+            continue;
+        }
         if (!configured || !layer_surface || surface_closed)
             continue;
         if (frame_outstanding
             && wall_now_ms() - last_frame_wall > 2000) {
-            /* lost callback chain (output cycle): retire it
-             * and draw directly */
+            if (stall_rearms >= 1) {
+                /* a re-arm already failed on this surface:
+                 * it is orphaned — recreate it through the
+                 * teardown path above */
+                fprintf(stderr, "lightsd: surface presumed "
+                                "orphaned, recreating\n");
+                stall_rearms = 0;
+                surface_closed = 1;
+                continue;
+            }
+            /* lost callback chain: retire it and draw
+             * directly (first stall only) */
             fprintf(stderr, "lightsd: frame chain stalled, "
                             "re-arming\n");
+            stall_rearms++;
             cur_gen++;
             frame_outstanding = 0;
             last_frame_wall = wall_now_ms();
