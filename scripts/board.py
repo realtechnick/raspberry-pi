@@ -65,6 +65,9 @@ INK = (62, 66, 52)
 SOFT = (112, 114, 94)
 LINE = (198, 188, 162)
 CREAM = (250, 247, 240)
+CRIMSON = (178, 34, 38)
+GOLDX = (198, 138, 44)
+SEASON = None
 
 # Theme palettes — render() loads one into the module globals.
 # Dark = Japandi after sundown: warm charcoal ground, moss panels,
@@ -88,6 +91,35 @@ PALETTES = {
         SOFT=(196, 194, 172), LINE=(96, 98, 80),
         SHADOWC=(8, 8, 6, 140), PILL_HL=(88, 90, 72),
         HL_B=(75, 77, 61), DISC1=(92, 112, 76), DISC2=(82, 98, 68)),
+}
+
+# Season packs — a pack swaps the whole palette pair (day + night)
+# and switches on its decoration layer in render(). Selected by the
+# --season flag or ~/board/season_override (see BOARD_MANUAL). New
+# packs slot in here; render() only knows the pack's name.
+SEASON_PALETTES = {
+    "christmas": {
+        "light": dict(
+            PAPER=(250, 245, 232), PANEL_T=(252, 248, 238),
+            PANEL_B=(244, 236, 216), PANEL_DEEP=(238, 228, 200),
+            SAGE_T=(46, 96, 54), SAGE_B=(28, 70, 36),
+            SAGE=(40, 92, 48), SAGE_DEEP=(24, 64, 32),
+            OLIVE=(30, 74, 38), INK=(52, 44, 34), SOFT=(116, 102, 80),
+            LINE=(206, 192, 158), SHADOWC=(118, 106, 76, 120),
+            PILL_HL=(240, 226, 190), HL_B=(232, 214, 168),
+            DISC1=(170, 200, 160), DISC2=(196, 210, 170),
+            CRIMSON=(178, 34, 38), GOLDX=(198, 138, 44)),
+        "dark": dict(
+            PAPER=(14, 28, 22), PANEL_T=(30, 54, 40),
+            PANEL_B=(22, 42, 30), PANEL_DEEP=(40, 68, 50),
+            SAGE_T=(24, 62, 38), SAGE_B=(14, 44, 26),
+            SAGE=(140, 190, 130), SAGE_DEEP=(170, 214, 150),
+            OLIVE=(170, 210, 160), INK=(238, 233, 216),
+            SOFT=(198, 196, 174), LINE=(70, 96, 76),
+            SHADOWC=(4, 6, 4, 150), PILL_HL=(52, 84, 58),
+            HL_B=(42, 70, 48), DISC1=(36, 66, 46), DISC2=(30, 56, 40),
+            CRIMSON=(216, 72, 62), GOLDX=(240, 205, 150)),
+    },
 }
 
 
@@ -135,6 +167,14 @@ def font(size, rounded=False, bold=True, weight=None, display=False):
     # chosen by name or number — thin 200 / normal 400 / bold 700 /
     # black 900. The rounded/display params are legacy hints from the
     # Liberation/Fredoka era and no longer select a different family.
+    if display and globals().get("SEASON") == "christmas":
+        dp = os.path.expanduser(
+            "~/.local/share/fonts/MountainsOfChristmas-%d.ttf"
+            % (700 if bold else 400))
+        try:
+            return ImageFont.truetype(dp, size)
+        except Exception:
+            pass
     if weight is None:
         weight = 700 if bold else 400
     if isinstance(weight, str):
@@ -986,13 +1026,27 @@ def np_tile_update(theme="auto"):
         return "error: %s" % e
 
 
-def render(theme="auto", wx=None, recipe=None, page=None):
+def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     from PIL import Image, ImageDraw, ImageFilter
     if wx is None:
         wx = weather()
     if theme == "auto":
         theme = theme_for(wx)
-    globals().update(PALETTES[theme])
+    if season is None:
+        try:
+            with open(os.path.join(HOME, "board",
+                                   "season_override")) as f:
+                season = f.read().strip() or None
+        except Exception:
+            season = None
+    if season not in SEASON_PALETTES:
+        season = None
+    globals()["SEASON"] = season
+    xmas = season == "christmas"
+    if season:
+        globals().update(SEASON_PALETTES[season][theme])
+    else:
+        globals().update(PALETTES[theme])
     img = Image.new("RGB", (W, H), PAPER)
     over = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     do = ImageDraw.Draw(over)
@@ -1061,13 +1115,15 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     soft_disc(200, H - 120, 560, DISC2, 0.32)
 
     def fit(s, size, max_w, rounded=True, bold=True, min_size=34,
-            weight=None):
+            weight=None, display=False):
         while size > min_size:
-            f = font(size, rounded=rounded, bold=bold, weight=weight)
+            f = font(size, rounded=rounded, bold=bold, weight=weight,
+                     display=display)
             if d.textlength(s, font=f) <= max_w:
                 return f
             size -= 4
-        return font(min_size, rounded=rounded, bold=bold, weight=weight)
+        return font(min_size, rounded=rounded, bold=bold, weight=weight,
+                    display=display)
 
     def panel(x, y, w, h, top=PANEL_T, bottom=PANEL_B, radius=44,
               outline=None, owidth=4, sheen=True, grad=(0.0, 1.0)):
@@ -1124,6 +1180,75 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         d.polygon([(x, y), (x + s * 0.5, y - s * 0.30), (x + s, y),
                    (x + s * 0.5, y + s * 0.30)], fill=color)
         d.line([x + 4, y, x + s - 4, y], fill=PAPER, width=3)
+
+    # ---------- season pack helpers: christmas ----------
+    def star(cx, cy, r, color):
+        pts = []
+        for i in range(10):
+            ang = -math.pi / 2 + i * math.pi / 5
+            rr = r if i % 2 == 0 else r * 0.45
+            pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
+        d.polygon(pts, fill=color)
+
+    def bauble(cx, cy, r, color):
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
+        d.rectangle([cx - r * 0.34, cy - r - 8, cx + r * 0.34,
+                     cy - r + 4], fill=GOLDX)
+        do.ellipse([cx - r * 0.58, cy - r * 0.62, cx - r * 0.14,
+                    cy - r * 0.18], fill=(255, 255, 255, 110))
+
+    def garland(x, y, w, seed=3):
+        """A slim foliage band draped along a panel's top edge:
+        overlapping pine discs, holly berries, gold baubles."""
+        if not xmas:
+            return
+        r3 = random.Random(seed)
+        greens = [(30, 74, 38), (38, 88, 46), (24, 62, 32)]
+        n = max(6, int(w) // 58)
+        pts = []
+        for i in range(n + 1):
+            t = i / n
+            gx = x + 16 + t * (w - 32)
+            gy = y - 2 + math.sin(t * math.pi) * 8 + r3.randrange(-2, 3)
+            pts.append((gx, gy))
+            r = r3.randrange(20, 27)
+            d.ellipse([gx - r, gy - r, gx + r, gy + r],
+                      fill=greens[i % 3])
+        for i, (gx, gy) in enumerate(pts):
+            if i % 3 == 0:
+                d.ellipse([gx - 9, gy - 2, gx + 9, gy + 14], fill=CRIMSON)
+                d.ellipse([gx + 7, gy + 4, gx + 21, gy + 18],
+                          fill=CRIMSON)
+            if i % 4 == 2:
+                d.ellipse([gx - 7, gy - 1, gx + 7, gy + 13], fill=GOLDX)
+
+    def garland_rect(x, y, w, h, seed=6):
+        """Foliage framing a rectangle (the portrait print): pine
+        discs along the perimeter, berries + baubles, star on top."""
+        if not xmas:
+            return
+        r6 = random.Random(seed)
+        greens = [(30, 74, 38), (38, 88, 46), (24, 62, 32)]
+        per = []
+        step = 54
+        for gx in range(int(x) + 10, int(x + w) - 6, step):
+            per.append((gx, y))
+        for gy in range(int(y) + step, int(y + h) - 6, step):
+            per.append((x + w, gy))
+        for gx in range(int(x + w) - 10, int(x) + 6, -step):
+            per.append((gx, y + h))
+        for gy in range(int(y + h) - step, int(y) + 6, -step):
+            per.append((x, gy))
+        for i, (gx, gy) in enumerate(per):
+            r = r6.randrange(21, 30)
+            d.ellipse([gx - r, gy - r, gx + r, gy + r],
+                      fill=greens[i % 3])
+        for i, (gx, gy) in enumerate(per):
+            if i % 4 == 1:
+                d.ellipse([gx - 9, gy - 9, gx + 9, gy + 9], fill=CRIMSON)
+            if i % 6 == 3:
+                d.ellipse([gx - 8, gy - 8, gx + 8, gy + 8], fill=GOLDX)
+        star(x + w / 2, y - 8, 30, GOLDX)
 
     # every board text casts a soft drop shadow (Boss,
     # 2026-11-29): one offset pass in translucent black under
@@ -1445,6 +1570,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                             int(pcy - shr.height / 2 + 16)), shr)
             img.paste(cvr, (int(pcx - cvr.width / 2),
                             int(pcy - cvr.height / 2)), cvr)
+            garland_rect(pcx - 316, pcy - 349, 632, 699)
             # a smooth tooled nameplate recess first -- stamping
             # over the grain is what made the name hard to read --
             # then a crisp deboss: bright lip 2px below, near-black
@@ -1477,6 +1603,7 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         GOLD = (240, 205, 150)
         panel(X0, M, WD, H - 2 * M, BURG_T, BURG_B, radius=48,
               grad=(0.0, 1.0))
+        garland(X0, M, WD, seed=9)
         bubbles(X0, M, [(WD - 70, (H - 2 * M) - 64, 20)])
         # DINNER TIME sits inside a cream corner TAG that
         # envelops it, like the label on a real recipe card
@@ -1556,7 +1683,8 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         ix = X0 + 64
         RD = recipe_data()
         dish = RD["dish"] if RD else "Skillet Turkey Meatballs"
-        f_dish = fit(dish, 126, WD - tag_w - 120, rounded=True)
+        f_dish = fit(dish, 126, WD - tag_w - 120, rounded=True,
+                     display=True)
         dish_w = int(d.textlength(dish, font=f_dish))
         dish_bb = d.textbbox((0, 0), dish, font=f_dish)
         # dish title centered in the sage segment, BASELINE
@@ -1766,8 +1894,8 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 centered(px, ly3 + 32, lab, f_lab, (240, 244, 232))
     else:
         panel(MX, M, MW, H - 2 * M, PANEL_T, PANEL_B, radius=48)
-        leaf(MX + 56, M + 84, 54, SAGE_DEEP)
-        text(MX + 128, M + 44, "THE DAY", font(T_H2, rounded=True),
+        leaf(MX + 56, M + 84, 54, CRIMSON if xmas else SAGE_DEEP)
+        text(MX + 128, M + 44, "THE DAY", font(72, display=True),
              SAGE_DEEP, sh=DAY_SH, so=DAY_SO)
         text(MX + 56, M + 122, day_title(),
              fit(day_title(), T_TITLE, MW - 112, rounded=True), INK,
@@ -1800,7 +1928,8 @@ def render(theme="auto", wx=None, recipe=None, page=None):
                 panel(MX + 28, y - 16, MW - 56, rh, PANEL_DEEP, HL_B,
                       radius=30, sheen=True)
                 d.rounded_rectangle([MX + 28, y - 16, MX + 40, y - 16 + rh],
-                                    radius=6, fill=OLIVE)
+                                    radius=6,
+                                    fill=CRIMSON if xmas else OLIVE)
             d.rounded_rectangle([MX + 56, y + 49, MX + 356, y + 115], radius=33,
                                 fill=PANEL_DEEP if i != hl else PILL_HL,
                                 outline=LINE, width=2)
@@ -1848,14 +1977,15 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         colf = lambda yy: (yy - M) / (H - 2 * M)
         panel(RX, ry, RW, gh, SAGE_T, SAGE_B, radius=48,
               grad=(colf(ry), colf(ry + gh)))
+        garland(RX, ry, RW, seed=4)
         bubbles(RX, ry, [(RW - 110, 74, 26), (RW - 52, 130, 16),
                          (RW - 70, gh - 64, 20)])
-        leaf(RX + 56, ry + 84, 54, SAGE_DEEP)
-        text(RX + 128, ry + 44, "RIGHT NOW", font(T_H2, rounded=True),
+        leaf(RX + 56, ry + 84, 54, CRIMSON if xmas else SAGE_DEEP)
+        text(RX + 128, ry + 44, "RIGHT NOW", font(72, display=True),
              (238, 243, 228))
         label, head, lines, next_up = now_block(now.hour)
         text(RX + 56, ry + 170, label, font(T_SMALL, rounded=True), (238, 243, 228))
-        text(RX + 56, ry + 234, head, font(T_H1, rounded=True), CREAM)
+        text(RX + 56, ry + 234, head, font(98, display=True), CREAM)
         # one size for the whole block: fit the longest line once, so
         # sibling lines never render at mismatched sizes
         ls = 54
@@ -1907,13 +2037,18 @@ def render(theme="auto", wx=None, recipe=None, page=None):
         dh = 700 if has_pan else H - M - ry
         panel(RX, ry, RW, dh, SAGE_T, SAGE_B, radius=48,
               grad=(colf(ry), colf(ry + dh)))
+        garland(RX, ry, RW, seed=8)
         bubbles(RX, ry, [(RW - 90, dh - 80, 24), (66, 84, 18)])
-        text(RX + 56, ry + 40, "TONIGHT'S DINNER", font(T_SMALL, rounded=True), (238, 243, 228))
-        text(RX + 56, ry + 104, day_dinner()["dish"], font(T_H1, rounded=True), CREAM)
+        text(RX + 56, ry + 40, "TONIGHT'S DINNER", font(48, display=True), (238, 243, 228))
+        text(RX + 56, ry + 104, day_dinner()["dish"], font(98, display=True), CREAM)
         menu = day_dinner()["menu"]
         my = ry + 226
-        for mitem in menu:
-            leaf(RX + 62, my + 32, 40, CREAM)
+        for _mi, mitem in enumerate(menu):
+            if xmas:
+                bauble(RX + 82, my + 30, 16,
+                       CRIMSON if _mi % 2 == 0 else GOLDX)
+            else:
+                leaf(RX + 62, my + 32, 40, CREAM)
             text(RX + 124, my, mitem, font(58, rounded=True), (240, 244, 232))
             my += 80
         d.line([RX + 56, ry + 506, RX + RW - 56, ry + 506],
@@ -1929,10 +2064,11 @@ def render(theme="auto", wx=None, recipe=None, page=None):
             ph = H - M - ry
             panel(RX, ry, RW, ph, SAGE_T, SAGE_B, radius=48,
                   grad=(colf(ry), colf(ry + ph)))
+            garland(RX, ry, RW, seed=12)
             bubbles(RX, ry, [(RW - 90, ph - 80, 24), (66, 84, 18)])
-            leaf(RX + 56, ry + 80, 48, SAGE_DEEP)
+            leaf(RX + 56, ry + 80, 48, CRIMSON if xmas else SAGE_DEEP)
             text(RX + 124, ry + 40, "PANTRY \u2014 NEEDS A LOOK",
-                 font(42, rounded=True), (238, 243, 228))
+                 font(50, display=True), (238, 243, 228))
             py_ = ry + 136
             for s, c in plines[:3]:
                 text(RX + 56, py_, s,
@@ -1942,6 +2078,52 @@ def render(theme="auto", wx=None, recipe=None, page=None):
     vt = "musepi \u00b7 main board v0.5"
     if avail: vt += f" \u00b7 memory available {avail} MB"
     if temp: vt += f" \u00b7 cpu {temp:.0f}\u00b0C"
+    if xmas:
+        # ============ christmas frame: lights, snow, drifts ============
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gd_ = ImageDraw.Draw(glow)
+        bulb_cols = [(226, 60, 52), (246, 196, 92), (96, 204, 116),
+                     (255, 222, 160)]
+
+        def strand(x0, x1, ytop, sag, phase=0):
+            pts = []
+            for i in range(81):
+                t = i / 80
+                pts.append((x0 + (x1 - x0) * t,
+                            ytop + sag * 4 * t * (1 - t)))
+            d.line(pts, fill=(22, 42, 26), width=5)
+            n = int((x1 - x0) // 150)
+            for k in range(1, n):
+                t = k / n
+                x = x0 + (x1 - x0) * t
+                y = ytop + sag * 4 * t * (1 - t)
+                col = bulb_cols[(k + phase) % 4]
+                gd_.ellipse([x - 48, y - 4, x + 48, y + 92],
+                            fill=col + (120,))
+                d.line([x, y, x, y + 16], fill=(22, 42, 26), width=5)
+                d.ellipse([x - 7, y + 12, x + 7, y + 24],
+                          fill=(40, 40, 40))
+                do.ellipse([x - 17, y + 24, x + 17, y + 64],
+                           fill=col + (255,))
+                do.ellipse([x - 6, y + 30, x + 2, y + 42],
+                           fill=(255, 255, 255, 170))
+
+        strand(-30, W / 2 + 20, -6, 118)
+        strand(W / 2 - 20, W + 30, -6, 118, phase=2)
+        _glow = glow.filter(ImageFilter.GaussianBlur(16))
+        img.paste(_glow, (0, 0), _glow)
+        r5 = random.Random(21)
+        for _ in range(380):
+            fx, fy = r5.randrange(W), r5.randrange(H)
+            fr = r5.choice([2, 2, 3, 3, 4, 5])
+            do.ellipse([fx - fr, fy - fr, fx + fr, fy + fr],
+                       fill=(255, 255, 255, r5.randrange(26, 80)))
+        if theme == "light":
+            # drifts only by day: the night tint would turn them peach
+            for gx in range(-20, W, 90):
+                r = r5.randrange(40, 65)
+                do.ellipse([gx - r, H - 30, gx + r, H + 16],
+                           fill=(252, 252, 250, 235))
     fw = font(32, rounded=True)
     centered(W / 2, H - 76, vt, fw, SOFT)
     img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
@@ -1976,11 +2158,15 @@ if __name__ == "__main__":
     pg = None
     if "--page" in sys.argv:
         pg = sys.argv[sys.argv.index("--page") + 1]
+    sn = None
+    if "--season" in sys.argv:
+        sn = sys.argv[sys.argv.index("--season") + 1]
     if "--np-state" in sys.argv:
         print(json.dumps(now_playing()))
         sys.exit(0)
     if "--np-tile" in sys.argv:
         print(np_tile_update(theme=th))
         sys.exit(0)
-    print("rendered (%s):" % th, render(theme=th, recipe=rc, page=pg))
+    print("rendered (%s):" % th,
+          render(theme=th, recipe=rc, page=pg, season=sn))
     if "--show" in sys.argv: show()
