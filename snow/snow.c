@@ -348,6 +348,23 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 int main(void) {
+    /* season gate: snowd is enabled at boot so a mid-season
+     * reboot brings the snow back, but outside the christmas
+     * pack it must be a no-op (set_season starts/stops it for
+     * swaps; a start out of season exits cleanly here). */
+    {
+        char path[256], buf[64] = "";
+        snprintf(path, sizeof(path), "%s/board/season_override",
+                 getenv("HOME"));
+        FILE *f = fopen(path, "r");
+        if (f) {
+            if (fgets(buf, sizeof(buf), f) == NULL)
+                buf[0] = 0;
+            fclose(f);
+        }
+        if (strncmp(buf, "christmas", 9) != 0)
+            return 0;
+    }
     srand((unsigned)(time(NULL) ^ getpid()));
     for (int i = 0; i < NFLAKES; i++)
         flake_reset(&flakes[i], true);
