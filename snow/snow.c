@@ -22,6 +22,7 @@
 #include <math.h>
 #include <time.h>
 #include <unistd.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <wayland-client.h>
@@ -231,6 +232,20 @@ static void buffer_init(struct buffer *b) {
 }
 
 static uint32_t last_ms;
+/* watchdog state: the animation is a frame-callback chain, and
+ * a callback can be lost when the output is disabled and
+ * re-enabled (the panel slept 2026-12-04 night and the snow
+ * never resumed — the chain had no way to notice). last_frame_
+ * wall is CLOCK_MONOTONIC ms of the last callback; cur_gen
+ * tags the live chain so a watchdog re-arm retires the old one
+ * instead of doubling it. */
+static uint32_t last_frame_wall;
+static int cur_gen;
+static uint32_t wall_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
 static int frame_count;
 static uint32_t fps_start_ms;
 static double draw_ms_total;
@@ -240,8 +255,11 @@ static void draw_frame(void);
 
 static void frame_done(void *data, struct wl_callback *cb,
                        uint32_t ms) {
-    (void)data;
     wl_callback_destroy(cb);
+    last_frame_wall = wall_now_ms();
+    if ((int)(intptr_t)data != cur_gen)
+        return; /* stale chain retired by a watchdog re-arm */
+
     float dt = last_ms ? (ms - last_ms) / 1000.0f : 0.033f;
     if (dt > 0.1f)
         dt = 0.1f;
@@ -295,7 +313,8 @@ static void draw_frame(void) {
     b->busy = true;
     wl_surface_attach(surface, b->wlbuf, 0, 0);
     struct wl_callback *cb = wl_surface_frame(surface);
-    wl_callback_add_listener(cb, &frame_listener, NULL);
+    wl_callback_add_listener(cb, &frame_listener,
+                             (void *)(intptr_t)cur_gen);
     wl_surface_commit(surface);
 }
 
@@ -310,6 +329,7 @@ static void layer_configure(void *data,
     out_h = h;
     if (!configured) {
         configured = true;
+        last_frame_wall = wall_now_ms();
         fprintf(stderr, "snowd: configured %ux%u\n", w, h);
         draw_frame();
     }
@@ -421,7 +441,35 @@ int main(void) {
     zwlr_layer_surface_v1_set_size(layer_surface, 3840, 2160);
     wl_surface_commit(surface);
 
-    while (wl_display_dispatch(display) >= 0) {
+    /* timed dispatch (poll on the display fd, 250 ms cap) so
+     * the watchdog can notice a dead frame-callback chain: if
+     * no callback lands for 2 s while configured, bump the
+     * generation and draw again, which requests a fresh
+     * callback. The stale chain, if it ever fires, sees an old
+     * generation and retires itself. */
+    for (;;) {
+        while (wl_display_prepare_read(display) != 0)
+            wl_display_dispatch_pending(display);
+        wl_display_flush(display);
+        struct pollfd pfd = {.fd = wl_display_get_fd(display),
+                             .events = POLLIN};
+        int r = poll(&pfd, 1, 250);
+        if (r > 0 && (pfd.revents & POLLIN))
+            wl_display_read_events(display);
+        else if (r == 0 || (pfd.revents & (POLLHUP | POLLERR)))
+            wl_display_cancel_read(display);
+        else
+            wl_display_cancel_read(display);
+        if (wl_display_dispatch_pending(display) < 0)
+            break;
+        if (configured
+            && wall_now_ms() - last_frame_wall > 2000) {
+            fprintf(stderr, "snowd: frame chain stalled, "
+                            "re-arming\n");
+            cur_gen++;
+            last_frame_wall = wall_now_ms();
+            draw_frame();
+        }
     }
     return 0;
 }
