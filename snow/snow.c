@@ -23,7 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
-#include <sys/memfd.h>
+#include <fcntl.h>
 #include <wayland-client.h>
 #include <cairo/cairo.h>
 
@@ -57,6 +57,7 @@ struct buffer {
     float dx[NFLAKES], dy[NFLAKES], dr[NFLAKES];
 };
 static struct buffer bufs[NBUF];
+static int b_seq;
 
 static float frand(float lo, float hi) {
     return lo + (hi - lo) * (rand() / (float)RAND_MAX);
@@ -136,9 +137,14 @@ static const struct wl_buffer_listener buffer_listener = {
 static struct buffer *buffer_create(void) {
     int stride = BW * 4;
     int size = stride * BH;
-    int fd = memfd_create("snowd", MFD_CLOEXEC);
+    char name[64];
+    snprintf(name, sizeof(name), "/snowd-%d-%p", getpid(),
+             (void *)b_seq++);
+    int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (fd >= 0)
+        shm_unlink(name);
     if (fd < 0 || ftruncate(fd, size) < 0) {
-        perror("memfd");
+        perror("shm_open");
         exit(1);
     }
     uint8_t *px = mmap(NULL, size, PROT_READ | PROT_WRITE,
