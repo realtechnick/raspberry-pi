@@ -289,12 +289,17 @@ the night tint would turn them peach). Headers and dish names set in
 `~/.local/share/fonts/` like Nunito); `font(..., display=True)`
 returns that face **only while the pack is active** and falls back to
 Nunito otherwise, so the same call sites serve both boards. Body type
-stays Nunito. The pack also has a soundtrack: a synthesized lofi
-"Silent Night" loop (public-domain carol; `scripts/lofi_christmas.py`
-renders `~/board/themes/christmas/lofi_loop.wav` on the Pi in ~25 s),
-looped by the `xmas-music.service` user unit via `pw-play` through
-PipeWire — it mixes with Soloist on the same HDMI sink, and the sink
-volume governs loudness.
+stays Nunito. The pack also has a soundtrack: a synthesized warm,
+classic "Silent Night" loop (public-domain carol;
+`scripts/christmas_music.py` renders
+`~/board/themes/christmas/music_loop.wav` on the Pi in ~25 s) —
+celesta-style lead, in-tune string pads, soft bass, a whisper of
+sleigh bell. (A first lofi arrangement — detune, echo, crackle — was
+rejected by Boss the same evening: "sounds like ghosts." The warm
+one is deliberately dry and in tune.) Looped by the
+`xmas-music.service` user unit via `pw-play` through PipeWire — it
+mixes with Soloist on the same HDMI sink, and the sink volume
+governs loudness.
 
 **Swapping:** `~/board/set_season.sh christmas` / `~/board/set_season.sh off`
 writes/removes the override AND starts/stops the pack's extras (the
