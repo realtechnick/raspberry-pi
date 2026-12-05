@@ -290,6 +290,7 @@ static void draw_frame(void) {
                      + (t1.tv_nsec - t0.tv_nsec) / 1e6;
     draw_ms_count++;
     b->busy = true;
+    wl_surface_set_buffer_scale(surface, 2);
     wl_surface_attach(surface, b->wlbuf, 0, 0);
     struct wl_callback *cb = wl_surface_frame(surface);
     wl_callback_add_listener(cb, &frame_listener, NULL);
@@ -398,7 +399,13 @@ int main(void) {
     zwlr_layer_surface_v1_set_keyboard_interactivity(
         layer_surface,
         ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-    zwlr_layer_surface_v1_set_size(layer_surface, 0, 0);
+    /* explicit size, not (0,0): with (0,0) sway granted the full
+     * output at configure time but the composited result still
+     * landed at buffer size — the surface never actually scaled
+     * (Boss's report, 2026-12-04: snow in the top-left quadrant
+     * only). The scale is also re-asserted on every commit in
+     * draw_frame. */
+    zwlr_layer_surface_v1_set_size(layer_surface, 3840, 2160);
     wl_surface_set_buffer_scale(surface, 2);
     wl_surface_commit(surface);
 
