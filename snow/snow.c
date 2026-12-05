@@ -85,11 +85,8 @@ static float flake_x(const struct flake *f) {
  * disc per size, rendered once at startup): per frame a flake
  * costs one raw-memory erase of its old box plus one clipped
  * sprite blit. Drawing arcs per flake per frame cost ~16 ms —
- * sprites bring it to ~2-3 ms. Damage is batched: the buffer is
- * divided into a grid of cells, cells touched by any old/new
- * flake box are marked, and runs of marked cells per row are
- * merged into single damage rects (~tens of protocol calls per
- * frame instead of ~520). */
+ * sprites bring it to ~3 ms. Damage is one union rect per
+ * flake (see buffer_draw). */
 #define NSPRITES 8
 static cairo_surface_t *sprites[NSPRITES];
 static const int sprite_rad[NSPRITES] = {4, 5, 6, 7, 8, 9, 10, 11};
@@ -124,23 +121,6 @@ static int sprite_for(float r) {
     return NSPRITES - 1;
 }
 
-#define CELL 120
-#define COLS (BW / CELL)
-#define ROWS (BH / CELL)
-static bool cell_mark[COLS * ROWS];
-
-static void mark_cells(int x, int y, int w, int h) {
-    int cx0 = x / CELL, cy0 = y / CELL;
-    int cx1 = (x + w - 1) / CELL, cy1 = (y + h - 1) / CELL;
-    if (cx0 < 0) cx0 = 0;
-    if (cy0 < 0) cy0 = 0;
-    if (cx1 >= COLS) cx1 = COLS - 1;
-    if (cy1 >= ROWS) cy1 = ROWS - 1;
-    for (int cy = cy0; cy <= cy1; cy++)
-        for (int cx = cx0; cx <= cx1; cx++)
-            cell_mark[cy * COLS + cx] = true;
-}
-
 static void erase_box(struct buffer *b, int x, int y, int w, int h) {
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
@@ -155,17 +135,25 @@ static void erase_box(struct buffer *b, int x, int y, int w, int h) {
 
 static void buffer_draw(struct buffer *b) {
     cairo_t *cr = b->cr;
-    memset(cell_mark, 0, sizeof(cell_mark));
-    if (!b->init) {
+    /* Damage granularity matters more than call count here:
+     * flakes spread over the whole screen mark nearly every
+     * cell of a coarse grid (~90% of the frame re-uploaded per
+     * frame), while one union rect per flake (old box merged
+     * with new — a flake moves only a few px per frame) keeps
+     * the damaged area at ~6% of the frame. */
+    int ox[NFLAKES], oy[NFLAKES], orad[NFLAKES];
+    bool fresh = !b->init;
+    if (fresh) {
         memset(b->px, 0, (size_t)BW * BH * 4);
         wl_surface_damage_buffer(surface, 0, 0, BW, BH);
         b->init = true;
     } else {
         for (int i = 0; i < NFLAKES; i++) {
             int R = (int)b->dr[i] + 2;
-            int x = (int)b->dx[i] - R, y = (int)b->dy[i] - R;
-            erase_box(b, x, y, 2 * R, 2 * R);
-            mark_cells(x, y, 2 * R, 2 * R);
+            ox[i] = (int)b->dx[i];
+            oy[i] = (int)b->dy[i];
+            orad[i] = R;
+            erase_box(b, ox[i] - R, oy[i] - R, 2 * R, 2 * R);
         }
     }
     for (int i = 0; i < NFLAKES; i++) {
@@ -180,27 +168,21 @@ static void buffer_draw(struct buffer *b) {
                                  (int)y - R);
         cairo_paint_with_alpha(cr, f->alpha);
         cairo_restore(cr);
-        mark_cells((int)x - R, (int)y - R, 2 * R, 2 * R);
+        if (!fresh) {
+            int x0 = ox[i] - orad[i], y0 = oy[i] - orad[i];
+            int x1 = ox[i] + orad[i], y1 = oy[i] + orad[i];
+            if ((int)x - R < x0) x0 = (int)x - R;
+            if ((int)y - R < y0) y0 = (int)y - R;
+            if ((int)x + R > x1) x1 = (int)x + R;
+            if ((int)y + R > y1) y1 = (int)y + R;
+            wl_surface_damage_buffer(surface, x0, y0, x1 - x0,
+                                     y1 - y0);
+        }
         b->dx[i] = x;
         b->dy[i] = y;
         b->dr[i] = (float)R;
     }
     cairo_surface_flush(b->cs);
-    for (int cy = 0; cy < ROWS; cy++) {
-        int cx = 0;
-        while (cx < COLS) {
-            if (!cell_mark[cy * COLS + cx]) {
-                cx++;
-                continue;
-            }
-            int start = cx;
-            while (cx < COLS && cell_mark[cy * COLS + cx])
-                cx++;
-            wl_surface_damage_buffer(surface, start * CELL,
-                                     cy * CELL,
-                                     (cx - start) * CELL, CELL);
-        }
-    }
 }
 
 static void buffer_release(void *data, struct wl_buffer *wlbuf) {
