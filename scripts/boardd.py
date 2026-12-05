@@ -23,11 +23,13 @@ per-output, so the swap never yanks Boss off the workspace he's
 using. The music fast path follows the same etiquette.
 
 Lights mode (2026-12-04): while the christmas season pack is
-live, a ticker thread re-phases the string lights once a second
-— board.py saves a lights-free strip base (strip_base.png) and
-the resolved theme (theme_now) on every render; the ticker
-rebuilds just that strip with the next bulb-color phase, pastes
-it over the current frame, and swaps board_tick.jpg. Same
+live, a ticker thread animates the string lights. Per 30s board
+cycle it pre-builds TWO frames — the current board with the
+strip drawn at bulb phase 0 and at phase 2 (each bulb toggles
+to the opposite color) — and then simply swaps between those
+two files once a second; no rendering happens in the swap loop
+(a render-per-second version flashed the whole screen on every
+swap and ran the Pi hot — Boss's call, and he was right). Same
 etiquette: it never swaps over a pulse or a foreign background,
 and it hands the screen back to board.png when the season ends.
 """
@@ -43,7 +45,8 @@ import time
 HOME = os.path.expanduser("~")
 BOARD = os.path.join(HOME, "board", "board.py")
 BOARD_PNG = os.path.join(HOME, "board", "board.png")
-TICK_PNG = os.path.join(HOME, "board", "board_tick.jpg")
+SWAP_A = os.path.join(HOME, "board", "board_swap_a.jpg")
+SWAP_B = os.path.join(HOME, "board", "board_swap_b.jpg")
 LOG = os.path.join(HOME, "board", "boardd.log")
 XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
 SWAP_LOCK = threading.Lock()
@@ -214,16 +217,22 @@ def load_boardmod():
 
 class LightsTicker(threading.Thread):
     """Christmas string-lights animation (Boss, 2026-12-04): while
-    the christmas pack is live, rebuild the top strip once a
-    second with the bulb-color phase stepped, so the colors chase
-    along the strands. Runs in its own thread because the main
-    loop blocks for seconds on full renders and np tiles. The
-    strip base (lights-free, saved by board.py each render) is
-    pasted over the current frame, strands drawn by board.py's
-    own draw_strands, saved to board_tick.jpg (JPEG q92: a PNG encode costs ~0.9s on the Pi, JPEG ~0.12s — that difference is the 1s cadence) and swapped —
-    following the same announcement etiquette as every other
-    path: never swap while a pulse runs or a foreign swaybg
-    (announcement/alert) owns the background."""
+    the christmas pack is live, the two swap frames are QUEUED UP
+    once per board cycle — the current frame with the strip drawn
+    at bulb phase 0 and at phase 2, so each bulb toggles between
+    opposite colors — and the ticker then just swaps between
+    those two ready files once a second. No rendering in the swap
+    loop: the first version rebuilt the frame every second, which
+    flashed the whole screen on each swap (the old swaybg was
+    retired before the new one had decoded) and kept the CPU
+    busy enough to heat the Pi. Frames are JPEG q92 (a 4K PNG
+    encode costs ~0.9s on this Pi, JPEG ~0.12s — and the swap
+    settle can stay generous, which is what kills the flash).
+    Rebuilds happen when board.png or strip_base.png changes
+    (a full render, or an np tile re-basing the frame). Follows
+    the same announcement etiquette as every other path: never
+    swap while a pulse runs or a foreign swaybg owns the
+    background."""
 
     def __init__(self, boardmod):
         super().__init__(daemon=True)
@@ -232,6 +241,8 @@ class LightsTicker(threading.Thread):
         self.frame_mt = 0.0
         self.strip = None
         self.strip_mt = 0.0
+        self.built_key = None
+        self.which = 0
         self.active = False
 
     def _refresh(self):
@@ -255,8 +266,25 @@ class LightsTicker(threading.Thread):
         return any(not daemon_owned(p)
                    for _, p in swaybg_images())
 
-    def run(self):
+    def _build(self):
+        """Queue the two swap frames for the current board cycle:
+        phase 0 and phase 2 over the lights-free strip base."""
         bm = self.bm
+        theme = "dark"
+        try:
+            with open(bm.THEME_NOW) as f:
+                theme = f.read().strip() or "dark"
+        except Exception:
+            pass
+        for phase, path in ((0, SWAP_A), (2, SWAP_B)):
+            img = self.frame.copy()
+            strip = self.strip.copy()
+            bm.draw_strands(strip, theme, phase=phase)
+            img.paste(strip, (0, 0))
+            img.save(path, quality=92)
+        self.built_key = (self.frame_mt, self.strip_mt)
+
+    def run(self):
         next_tick = time.time()
         while True:
             try:
@@ -269,23 +297,14 @@ class LightsTicker(threading.Thread):
                         if not self.active:
                             log("lights ticker on")
                             self.active = True
+                        if self.built_key != (self.frame_mt,
+                                              self.strip_mt):
+                            self._build()
                         if not pulse_running() \
                                 and not self._foreign_bg():
-                            theme = "dark"
-                            try:
-                                with open(bm.THEME_NOW) as f:
-                                    theme = f.read().strip() \
-                                        or "dark"
-                            except Exception:
-                                pass
-                            img = self.frame.copy()
-                            strip = self.strip.copy()
-                            bm.draw_strands(
-                                strip, theme,
-                                phase=int(time.time()) % 4)
-                            img.paste(strip, (0, 0))
-                            img.save(TICK_PNG, quality=92)
-                            do_swap(TICK_PNG, settle=0.25)
+                            do_swap(SWAP_A if self.which == 0
+                                    else SWAP_B, settle=0.7)
+                            self.which ^= 1
                 elif self.active:
                     log("lights ticker off")
                     self.active = False
