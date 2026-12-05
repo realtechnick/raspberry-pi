@@ -38,6 +38,23 @@ TINT_FACTORS = (1.0, 0.68, 0.44)
 TINT_DAY = (1.0, 0.94, 0.86)
 
 
+def tint_factors(theme="dark"):
+    """The per-channel multipliers night_tint applies — also used
+    to pre-tint decorations drawn over an already-tinted frame."""
+    try:
+        with open(os.path.join(HOME, "board", "tint_override")) as f:
+            if f.read().strip() == "off":
+                return (1.0, 1.0, 1.0)
+    except Exception:
+        pass
+    return TINT_DAY if theme == "light" else TINT_FACTORS
+
+
+def tint_rgb(rgb, theme="dark"):
+    f = tint_factors(theme)
+    return tuple(min(255, int(c * f[i])) for i, c in enumerate(rgb))
+
+
 def night_tint(img, theme="dark"):
     try:
         with open(os.path.join(HOME, "board", "tint_override")) as f:
@@ -45,11 +62,68 @@ def night_tint(img, theme="dark"):
                 return img
     except Exception:
         pass
-    factors = TINT_DAY if theme == "light" else TINT_FACTORS
     lut = []
-    for fct in factors:
+    for fct in tint_factors(theme):
         lut += [min(255, int(i * fct)) for i in range(256)]
     return img.convert("RGB").point(lut)
+
+
+BULB_COLS = [(226, 60, 52), (246, 196, 92), (96, 204, 116),
+             (255, 222, 160)]
+STRIP_H = 280
+STRIP_OUT = os.path.join(HOME, "board", "strip_base.png")
+THEME_NOW = os.path.join(HOME, "board", "theme_now")
+
+
+def draw_strands(img, theme="dark", phase=0):
+    """The christmas string lights, drawn over a FINISHED (already
+    tinted) frame or strip: wire, glow, bulbs, with every color
+    pre-tinted by the theme's factors — pixel-equivalent to
+    drawing before the tint, since per-channel scaling commutes
+    with alpha compositing. Bulb k wears BULB_COLS[(k + phase) % 4],
+    so stepping phase rotates the colors along the strand. Only
+    touches the top STRIP_H rows, which is what lets boardd's
+    lights ticker rebuild just that strip once a second."""
+    from PIL import Image, ImageDraw, ImageFilter
+    wire = tint_rgb((22, 42, 26), theme)
+    cols = [tint_rgb(c, theme) for c in BULB_COLS]
+    sock = tint_rgb((40, 40, 40), theme)
+    shine = tint_rgb((255, 255, 255), theme)
+    glow = Image.new("RGBA", (W, STRIP_H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    d = ImageDraw.Draw(img, "RGBA")
+
+    def strand(x0, x1, ytop, sag, ph, bulbs_only=False):
+        pts = []
+        for i in range(81):
+            t = i / 80
+            pts.append((x0 + (x1 - x0) * t,
+                        ytop + sag * 4 * t * (1 - t)))
+        if not bulbs_only:
+            d.line(pts, fill=wire, width=5)
+        n = int((x1 - x0) // 150)
+        for k in range(1, n):
+            t = k / n
+            x = x0 + (x1 - x0) * t
+            y = ytop + sag * 4 * t * (1 - t)
+            col = cols[(k + ph) % 4]
+            if not bulbs_only:
+                gd.ellipse([x - 48, y - 4, x + 48, y + 92],
+                           fill=col + (120,))
+            else:
+                d.line([x, y, x, y + 16], fill=wire, width=5)
+                d.ellipse([x - 7, y + 12, x + 7, y + 24], fill=sock)
+                d.ellipse([x - 17, y + 24, x + 17, y + 64],
+                          fill=col + (255,))
+                d.ellipse([x - 6, y + 30, x + 2, y + 42],
+                          fill=shine + (170,))
+
+    strand(-30, W / 2 + 20, -6, 118, phase)
+    strand(W / 2 - 20, W + 30, -6, 118, phase + 2)
+    g = glow.filter(ImageFilter.GaussianBlur(16))
+    img.paste(g, (0, 0), g)
+    strand(-30, W / 2 + 20, -6, 118, phase, bulbs_only=True)
+    strand(W / 2 - 20, W + 30, -6, 118, phase + 2, bulbs_only=True)
 XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
 
 PAPER = (243, 238, 228)
@@ -2079,39 +2153,10 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     if avail: vt += f" \u00b7 memory available {avail} MB"
     if temp: vt += f" \u00b7 cpu {temp:.0f}\u00b0C"
     if xmas:
-        # ============ christmas frame: lights, snow, drifts ============
-        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        gd_ = ImageDraw.Draw(glow)
-        bulb_cols = [(226, 60, 52), (246, 196, 92), (96, 204, 116),
-                     (255, 222, 160)]
-
-        def strand(x0, x1, ytop, sag, phase=0):
-            pts = []
-            for i in range(81):
-                t = i / 80
-                pts.append((x0 + (x1 - x0) * t,
-                            ytop + sag * 4 * t * (1 - t)))
-            d.line(pts, fill=(22, 42, 26), width=5)
-            n = int((x1 - x0) // 150)
-            for k in range(1, n):
-                t = k / n
-                x = x0 + (x1 - x0) * t
-                y = ytop + sag * 4 * t * (1 - t)
-                col = bulb_cols[(k + phase) % 4]
-                gd_.ellipse([x - 48, y - 4, x + 48, y + 92],
-                            fill=col + (120,))
-                d.line([x, y, x, y + 16], fill=(22, 42, 26), width=5)
-                d.ellipse([x - 7, y + 12, x + 7, y + 24],
-                          fill=(40, 40, 40))
-                do.ellipse([x - 17, y + 24, x + 17, y + 64],
-                           fill=col + (255,))
-                do.ellipse([x - 6, y + 30, x + 2, y + 42],
-                           fill=(255, 255, 255, 170))
-
-        strand(-30, W / 2 + 20, -6, 118)
-        strand(W / 2 - 20, W + 30, -6, 118, phase=2)
-        _glow = glow.filter(ImageFilter.GaussianBlur(16))
-        img.paste(_glow, (0, 0), _glow)
+        # ============ christmas frame: snow + drifts ============
+        # (the string lights are drawn at the very end, over the
+        # tinted frame, by draw_strands() — see the save path —
+        # so boardd's ticker can re-phase them every second)
         r5 = random.Random(21)
         for _ in range(380):
             fx, fy = r5.randrange(W), r5.randrange(H)
@@ -2127,7 +2172,19 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     fw = font(32, rounded=True)
     centered(W / 2, H - 76, vt, fw, SOFT)
     img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
-    night_tint(img, theme).save(OUT)
+    img = night_tint(img, theme)
+    if xmas:
+        # boardd's lights ticker animates the strands over this
+        # lights-free strip; it also needs the resolved theme to
+        # pre-tint the bulb colors the same way.
+        try:
+            with open(THEME_NOW, "w") as f:
+                f.write(theme)
+            img.crop((0, 0, W, STRIP_H)).save(STRIP_OUT)
+        except Exception:
+            pass
+        draw_strands(img, theme, phase=int(time.time()) % 4)
+    img.save(OUT)
     return OUT
 
 def sway_env():
