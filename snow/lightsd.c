@@ -34,6 +34,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <wayland-client.h>
 #include <cairo/cairo.h>
@@ -300,6 +301,28 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = registry_remove,
 };
 
+/* Wait up to ms milliseconds, dispatching wayland events as
+ * they arrive. This is the standard poll-on-the-display-fd
+ * loop, and it exists because wl_display_dispatch_timeout was
+ * a trap: its timespec is an absolute deadline in a clock
+ * domain that is not CLOCK_REALTIME, so a realtime deadline
+ * parks the loop until the next compositor event — the lights
+ * froze and stepped once per board swap, when a buffer release
+ * happened to wake it (Boss's catch, 2026-12-05). */
+static void wait_ms(struct wl_display *display, int ms) {
+    while (wl_display_prepare_read(display) != 0)
+        wl_display_dispatch_pending(display);
+    wl_display_flush(display);
+    struct pollfd pfd = {.fd = wl_display_get_fd(display),
+                         .events = POLLIN};
+    int r = poll(&pfd, 1, ms);
+    if (r > 0 && (pfd.revents & POLLIN))
+        wl_display_read_events(display);
+    else
+        wl_display_cancel_read(display);
+    wl_display_dispatch_pending(display);
+}
+
 int main(int argc, char **argv) {
     /* diagnostic mode: `lightsd --dump DIR` renders the four
      * phase strips to DIR/strip_phase<N>.png with the live
@@ -387,24 +410,17 @@ int main(int argc, char **argv) {
             surface_closed = 0;
             for (int i = 0; i < NBUF; i++)
                 bufs[i].busy = false;
-            /* wait ~2s before retrying (the display dispatch
-             * doubles as the sleep) */
-            struct timespec wait;
-            clock_gettime(CLOCK_REALTIME, &wait);
-            wait.tv_sec += 2;
-            wl_display_dispatch_timeout(display, &wait);
+            wait_ms(display, 2000); /* retry cadence */
             continue;
         }
-        /* wake at the next wall-clock second boundary — this
-         * libwayland's dispatch_timeout takes an absolute
-         * timespec deadline, not milliseconds */
-        struct timespec deadline;
-        clock_gettime(CLOCK_REALTIME, &deadline);
-        deadline.tv_sec += 1;
-        deadline.tv_nsec = 0;
-        if (wl_display_dispatch_timeout(display, &deadline) < 0)
-            break;
-        if (!configured)
+        /* wake at the next wall-clock second boundary */
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        int ms = 1000 - (int)(ts.tv_nsec / 1000000);
+        if (ms < 20)
+            ms = 20;
+        wait_ms(display, ms);
+        if (!configured || !layer_surface || surface_closed)
             continue;
         int phase = (int)(time(NULL) % 4);
         if (phase == drawn_phase)
