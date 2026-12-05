@@ -51,6 +51,26 @@ static struct zwlr_layer_shell_v1 *layer_shell;
 static struct wl_surface *surface;
 static struct zwlr_layer_surface_v1 *layer_surface;
 static bool configured;
+static struct wl_display *display;
+
+/* frame pacing state (v3): draws are paced by the
+ * compositor's frame callbacks, snowd-style, because free-
+ * running 1 Hz commits got coalesced by sway's presentation —
+ * the panel flickered through phases and settled on every
+ * other one (Boss's report, 2026-12-05). The poll loop still
+ * wakes every 250 ms and draws directly whenever no callback
+ * is outstanding, and a watchdog re-arms a lost callback
+ * chain, so a static scene or an output cycle can't stall
+ * the chase either. */
+static int drawn_phase = -1;
+static int frame_outstanding;
+static int cur_gen;
+static uint32_t last_frame_wall;
+static uint32_t wall_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
 
 struct buffer {
     struct wl_buffer *wlbuf;
@@ -245,6 +265,65 @@ static void buffer_init(struct buffer *b) {
     b->cr = cairo_create(b->cs);
 }
 
+static void draw_and_commit(void);
+static void frame_done(void *data, struct wl_callback *cb,
+                       uint32_t ms);
+static const struct wl_callback_listener frame_listener = {
+    .done = frame_done,
+};
+
+static void draw_and_commit(void) {
+    int phase = (int)(time(NULL) % 4);
+    struct buffer *b = NULL;
+    for (int i = 0; i < NBUF; i++)
+        if (!bufs[i].busy) {
+            b = &bufs[i];
+            break;
+        }
+    if (!b)
+        return; /* both buffers in flight: next frame retries */
+    if (!b->wlbuf)
+        buffer_init(b);
+    read_theme();
+    draw_strip(b, phase);
+    b->busy = true;
+    wl_surface_attach(surface, b->wlbuf, 0, 0);
+    wl_surface_damage_buffer(surface, 0, 0, SW, SH);
+    struct wl_callback *cb = wl_surface_frame(surface);
+    wl_callback_add_listener(cb, &frame_listener,
+                             (void *)(intptr_t)cur_gen);
+    wl_surface_commit(surface);
+    wl_display_flush(display);
+    frame_outstanding = 1;
+    drawn_phase = phase;
+    if (getenv("LIGHTSD_DEBUG"))
+        fprintf(stderr, "draw: t=%ld phase=%d busy=[%d,%d]\n",
+                (long)time(NULL), phase, bufs[0].busy,
+                bufs[1].busy);
+}
+
+static void frame_done(void *data, struct wl_callback *cb,
+                       uint32_t ms) {
+    (void)ms;
+    wl_callback_destroy(cb);
+    last_frame_wall = wall_now_ms();
+    if ((int)(intptr_t)data != cur_gen)
+        return; /* stale chain retired by a watchdog re-arm */
+    frame_outstanding = 0;
+    if ((int)(time(NULL) % 4) != drawn_phase)
+        draw_and_commit();
+    else {
+        /* phase unchanged: keep the callback chain alive so
+         * the next step lands presentation-paced */
+        struct wl_callback *ncb = wl_surface_frame(surface);
+        wl_callback_add_listener(ncb, &frame_listener,
+                                 (void *)(intptr_t)cur_gen);
+        wl_surface_commit(surface);
+        wl_display_flush(display);
+        frame_outstanding = 1;
+    }
+}
+
 static void layer_configure(void *data,
                             struct zwlr_layer_surface_v1 *ls,
                             uint32_t serial, uint32_t w,
@@ -254,7 +333,9 @@ static void layer_configure(void *data,
     zwlr_layer_surface_v1_ack_configure(layer_surface, serial);
     if (!configured) {
         configured = true;
+        last_frame_wall = wall_now_ms();
         fprintf(stderr, "lightsd: configured %ux%u\n", w, h);
+        draw_and_commit();
     }
 }
 static volatile int surface_closed;
@@ -364,7 +445,7 @@ int main(int argc, char **argv) {
             return 0;
     }
 
-    struct wl_display *display = wl_display_connect(NULL);
+    display = wl_display_connect(NULL);
     if (!display) {
         fprintf(stderr, "lightsd: cannot connect to wayland\n");
         return 1;
@@ -376,7 +457,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "lightsd: missing globals\n");
         return 1;
     }
-    int drawn_phase = -1;
     while (1) {
         if (!layer_surface) {
             surface = wl_compositor_create_surface(compositor);
@@ -407,48 +487,33 @@ int main(int argc, char **argv) {
             surface = NULL;
             configured = false;
             drawn_phase = -1;
+            frame_outstanding = 0;
+            cur_gen++;
             surface_closed = 0;
             for (int i = 0; i < NBUF; i++)
                 bufs[i].busy = false;
             wait_ms(display, 2000); /* retry cadence */
             continue;
         }
-        /* wake at the next wall-clock second boundary */
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        int ms = 1000 - (int)(ts.tv_nsec / 1000000);
-        if (ms < 20)
-            ms = 20;
-        wait_ms(display, ms);
+        wait_ms(display, 250);
         if (!configured || !layer_surface || surface_closed)
             continue;
-        int phase = (int)(time(NULL) % 4);
-        if (phase == drawn_phase)
-            continue;
-        struct buffer *b = NULL;
-        for (int i = 0; i < NBUF; i++)
-            if (!bufs[i].busy) {
-                b = &bufs[i];
-                break;
-            }
-        if (getenv("LIGHTSD_DEBUG"))
-            fprintf(stderr, "tick: t=%ld phase=%d drawn=%d "
-                            "busy=[%d,%d] -> %s\n",
-                    (long)time(NULL), phase, drawn_phase,
-                    bufs[0].busy, bufs[1].busy,
-                    b ? "draw" : "SKIP");
-        if (!b)
-            continue; /* compositor behind: retry next tick */
-        if (!b->wlbuf)
-            buffer_init(b);
-        read_theme();
-        draw_strip(b, phase);
-        b->busy = true;
-        wl_surface_attach(surface, b->wlbuf, 0, 0);
-        wl_surface_damage_buffer(surface, 0, 0, SW, SH);
-        wl_surface_commit(surface);
-        wl_display_flush(display);
-        drawn_phase = phase;
+        if (frame_outstanding
+            && wall_now_ms() - last_frame_wall > 2000) {
+            /* lost callback chain (output cycle): retire it
+             * and draw directly */
+            fprintf(stderr, "lightsd: frame chain stalled, "
+                            "re-arming\n");
+            cur_gen++;
+            frame_outstanding = 0;
+            last_frame_wall = wall_now_ms();
+            draw_and_commit();
+        } else if (!frame_outstanding
+                   && (int)(time(NULL) % 4) != drawn_phase) {
+            /* no chain running (e.g. both buffers were busy at
+             * the last frame): draw on the poll cadence */
+            draw_and_commit();
+        }
     }
     return 0;
 }
