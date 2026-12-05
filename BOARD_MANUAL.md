@@ -314,7 +314,20 @@ render-per-second version flashed the whole screen on every swap
 and ran the Pi hot). The ticker follows the announcement
 etiquette, stands down on any other page, and hands the screen
 back to `board.png` when the season ends — swapping seasons
-stays a one-file change.
+stays a one-file change. **Falling snow** falls over all of it:
+`snowd` (`snow/snow.c`, built on the Pi by `snow/build.sh`) is a
+native layer-shell client holding a transparent surface on the
+TOP layer — it snows over announcement cards too — and animates
+260 flakes as pre-rendered sprites with per-flake damage rects
+(~6% of the frame touched per frame) in a 1920×1080 buffer at
+scale 2. Frame callbacks pace it to the panel's refresh; on the
+production stack it sustains ~26 of the 30 fps (the snow code
+needs ~4 ms of each 33 ms frame; the rest is sway's 4K
+composition budget, shared with everything else on the box).
+It runs as the `snowd.service` user unit, enabled at boot but
+self-gating on `season_override`, and `set_season.sh`
+starts/stops it with the pack. If it dies, the board underneath
+is untouched.
 
 **Swapping:** `~/board/set_season.sh christmas` / `~/board/set_season.sh off`
 writes/removes the override AND starts/stops the pack's extras (the
