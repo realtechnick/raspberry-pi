@@ -324,7 +324,18 @@ disabled (panel off) — lightsd treats `closed` as retry-in-2s,
 not death, so it is patient while the panel is off and appears
 on its own at wake. (snowd still exits on closed; it is
 created while the output is on and survives a disable, but the
-same hardening is owed there.) **Falling snow** falls over all of it:
+same hardening is owed there.) Two libwayland traps, both
+Boss-caught on the first morning (2026-12-05): (1)
+`wl_display_dispatch_timeout`'s timespec is an absolute
+deadline in a clock domain that is NOT CLOCK_REALTIME — a
+realtime deadline parked lightsd until the next compositor
+event, so the lights stepped once per board swap and looked
+frozen; both overlay clients now wait with poll() on the
+display fd. (2) A frame-callback chain can be silently lost
+across an output disable/enable — snowd now runs a watchdog:
+no callback for 2 s while configured → it re-arms with a fresh
+draw under a bumped generation tag, and a stale callback
+retires itself instead of doubling the chain. **Falling snow** falls over all of it:
 `snowd` (`snow/snow.c`, built on the Pi by `snow/build.sh`) is a
 native layer-shell client holding a transparent surface on the
 TOP layer — it snows over announcement cards too — and animates
