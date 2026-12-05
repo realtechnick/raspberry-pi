@@ -138,8 +138,8 @@ static struct buffer *buffer_create(void) {
     int stride = BW * 4;
     int size = stride * BH;
     char name[64];
-    snprintf(name, sizeof(name), "/snowd-%d-%p", getpid(),
-             (void *)b_seq++);
+    snprintf(name, sizeof(name), "/snowd-%d-%d", getpid(),
+             b_seq++);
     int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
     if (fd >= 0)
         shm_unlink(name);
