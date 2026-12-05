@@ -21,19 +21,32 @@ again — e.g. after a dismiss kills swaybg — the next cycle
 restores the board by itself. No workspace switching: swaybg is
 per-output, so the swap never yanks Boss off the workspace he's
 using. The music fast path follows the same etiquette.
+
+Lights mode (2026-12-04): while the christmas season pack is
+live, a ticker thread re-phases the string lights once a second
+— board.py saves a lights-free strip base (strip_base.png) and
+the resolved theme (theme_now) on every render; the ticker
+rebuilds just that strip with the next bulb-color phase, pastes
+it over the current frame, and swaps board_tick.png. Same
+etiquette: it never swaps over a pulse or a foreign background,
+and it hands the screen back to board.png when the season ends.
 """
 import glob
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 HOME = os.path.expanduser("~")
 BOARD = os.path.join(HOME, "board", "board.py")
 BOARD_PNG = os.path.join(HOME, "board", "board.png")
+TICK_PNG = os.path.join(HOME, "board", "board_tick.png")
 LOG = os.path.join(HOME, "board", "boardd.log")
 XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
+SWAP_LOCK = threading.Lock()
 
 
 def log(msg):
@@ -118,24 +131,28 @@ def recipe_arg():
     return []
 
 
-def do_swap():
-    """Point swaybg at board.png (new process first, then retire
-    the old) — unless an announcement or alert owns the screen."""
-    imgs = swaybg_images()
-    owned = imgs and all(p.endswith("board.png") for _, p in imgs)
-    if not imgs or owned:
-        env = sway_env()
-        old = [pid for pid, _ in imgs]
-        subprocess.run(
-            ["swaymsg", "exec",
-             f"swaybg -o '*' -i {BOARD_PNG} -m fill"],
-            env=env, capture_output=True)
-        time.sleep(0.8)
-        for pid in old:
-            try:
-                os.kill(pid, 15)
-            except Exception:
-                pass
+def do_swap(path=BOARD_PNG, settle=0.8):
+    """Point swaybg at a daemon-owned frame (new process first,
+    then retire the old) — unless an announcement or alert owns
+    the screen. Serialized: the lights ticker swaps too."""
+    with SWAP_LOCK:
+        imgs = swaybg_images()
+        owned = imgs and all(
+            p.endswith("board.png") or p == TICK_PNG
+            for _, p in imgs)
+        if not imgs or owned:
+            env = sway_env()
+            old = [pid for pid, _ in imgs]
+            subprocess.run(
+                ["swaymsg", "exec",
+                 f"swaybg -o '*' -i {path} -m fill"],
+                env=env, capture_output=True)
+            time.sleep(settle)
+            for pid in old:
+                try:
+                    os.kill(pid, 15)
+                except Exception:
+                    pass
 
 
 def full_cycle():
@@ -172,8 +189,118 @@ def np_state():
         return False
 
 
+def season_now():
+    try:
+        with open(os.path.join(HOME, "board",
+                               "season_override")) as f:
+            return f.read().strip() or None
+    except Exception:
+        return None
+
+
+def load_boardmod():
+    spec = importlib.util.spec_from_file_location("boardmod",
+                                                  BOARD)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class LightsTicker(threading.Thread):
+    """Christmas string-lights animation (Boss, 2026-12-04): while
+    the christmas pack is live, rebuild the top strip once a
+    second with the bulb-color phase stepped, so the colors chase
+    along the strands. Runs in its own thread because the main
+    loop blocks for seconds on full renders and np tiles. The
+    strip base (lights-free, saved by board.py each render) is
+    pasted over the current frame, strands drawn by board.py's
+    own draw_strands, saved to board_tick.png and swapped —
+    following the same announcement etiquette as every other
+    path: never swap while a pulse runs or a foreign swaybg
+    (announcement/alert) owns the background."""
+
+    def __init__(self, boardmod):
+        super().__init__(daemon=True)
+        self.bm = boardmod
+        self.frame = None
+        self.frame_mt = 0.0
+        self.strip = None
+        self.strip_mt = 0.0
+        self.active = False
+
+    def _refresh(self):
+        from PIL import Image
+        for path, attr in ((BOARD_PNG, "frame"),
+                           (self.bm.STRIP_OUT, "strip")):
+            try:
+                mt = os.path.getmtime(path)
+            except Exception:
+                continue
+            if mt != getattr(self, attr + "_mt"):
+                try:
+                    img = Image.open(path).convert("RGB")
+                    img.load()  # board.png is written non-atomically
+                    setattr(self, attr, img)
+                    setattr(self, attr + "_mt", mt)
+                except Exception:
+                    pass
+
+    def _foreign_bg(self):
+        imgs = swaybg_images()
+        return any(not (p.endswith("board.png") or p == TICK_PNG)
+                   for _, p in imgs)
+
+    def run(self):
+        bm = self.bm
+        next_tick = time.time()
+        while True:
+            try:
+                on = (season_now() == "christmas"
+                      and not page_arg())
+                if on:
+                    self._refresh()
+                    if self.frame is not None \
+                            and self.strip is not None:
+                        if not self.active:
+                            log("lights ticker on")
+                            self.active = True
+                        if not pulse_running() \
+                                and not self._foreign_bg():
+                            theme = "dark"
+                            try:
+                                with open(bm.THEME_NOW) as f:
+                                    theme = f.read().strip() \
+                                        or "dark"
+                            except Exception:
+                                pass
+                            img = self.frame.copy()
+                            strip = self.strip.copy()
+                            bm.draw_strands(
+                                strip, theme,
+                                phase=int(time.time()) % 4)
+                            img.paste(strip, (0, 0))
+                            img.save(TICK_PNG, compress_level=1)
+                            do_swap(TICK_PNG, settle=0.25)
+                elif self.active:
+                    log("lights ticker off")
+                    self.active = False
+                    do_swap(BOARD_PNG)
+            except Exception as e:
+                log(f"lights error: {e}")
+            next_tick += 1.0
+            delay = next_tick - time.time()
+            if delay < 0.05:
+                next_tick = time.time()
+                delay = 0.05
+            time.sleep(delay)
+
+
 def main():
     log("boardd start (music mode)")
+    try:
+        LightsTicker(load_boardmod()).start()
+    except Exception as e:
+        log(f"lights ticker unavailable: {e}")
     next_full = 0.0
     music = False
     last_uri = None
