@@ -134,7 +134,7 @@ static const struct wl_buffer_listener buffer_listener = {
     .release = buffer_release,
 };
 
-static struct buffer *buffer_create(void) {
+static void buffer_init(struct buffer *b) {
     int stride = BW * 4;
     int size = stride * BH;
     char name[64];
@@ -154,9 +154,11 @@ static struct buffer *buffer_create(void) {
         exit(1);
     }
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
-    struct buffer *b = calloc(1, sizeof(struct buffer));
     b->wlbuf = wl_shm_pool_create_buffer(pool, 0, BW, BH, stride,
                                          WL_SHM_FORMAT_ARGB8888);
+    /* the listener data must be the buffer's permanent address —
+     * a temporary here would leave release events writing into
+     * freed memory and the buffer stuck busy forever */
     wl_buffer_add_listener(b->wlbuf, &buffer_listener, b);
     wl_shm_pool_destroy(pool);
     close(fd);
@@ -164,7 +166,6 @@ static struct buffer *buffer_create(void) {
     b->cs = cairo_image_surface_create_for_data(
         px, CAIRO_FORMAT_ARGB32, BW, BH, stride);
     b->cr = cairo_create(b->cs);
-    return b;
 }
 
 static uint32_t last_ms;
@@ -211,11 +212,8 @@ static void draw_frame(void) {
         }
     if (!b)
         return; /* compositor behind: skip, next release retries */
-    if (!b->wlbuf) {
-        struct buffer *nb = buffer_create();
-        *b = *nb;
-        free(nb);
-    }
+    if (!b->wlbuf)
+        buffer_init(b);
     buffer_draw(b);
     b->busy = true;
     wl_surface_attach(surface, b->wlbuf, 0, 0);
