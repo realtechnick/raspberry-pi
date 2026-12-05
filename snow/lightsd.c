@@ -189,8 +189,7 @@ static void strand(cairo_t *cr, double x0, double x1, int ph,
     }
 }
 
-static void draw_strip(struct buffer *b, int phase) {
-    cairo_t *cr = b->cr;
+static void draw_strip_cr(cairo_t *cr, int phase) {
     cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
     cairo_paint(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
@@ -198,6 +197,10 @@ static void draw_strip(struct buffer *b, int phase) {
     strand(cr, SW / 2 - 20, SW + 30, phase + 2, 0);
     strand(cr, -30, SW / 2 + 20, phase, 1);
     strand(cr, SW / 2 - 20, SW + 30, phase + 2, 1);
+}
+
+static void draw_strip(struct buffer *b, int phase) {
+    draw_strip_cr(b->cr, phase);
     cairo_surface_flush(b->cs);
 }
 
@@ -297,7 +300,32 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = registry_remove,
 };
 
-int main(void) {
+int main(int argc, char **argv) {
+    /* diagnostic mode: `lightsd --dump DIR` renders the four
+     * phase strips to DIR/strip_phase<N>.png with the live
+     * theme files and exits — no Wayland, no season gate. It
+     * exists so the cairo port can be verified (and recorded)
+     * without waking the panel. */
+    if (argc >= 3 && strcmp(argv[1], "--dump") == 0) {
+        read_theme();
+        for (int phase = 0; phase < 4; phase++) {
+            cairo_surface_t *cs = cairo_image_surface_create(
+                CAIRO_FORMAT_ARGB32, SW, SH);
+            cairo_t *cr = cairo_create(cs);
+            draw_strip_cr(cr, phase);
+            cairo_surface_flush(cs);
+            char out[512];
+            snprintf(out, sizeof(out), "%s/strip_phase%d.png",
+                     argv[2], phase);
+            cairo_surface_write_to_png(cs, out);
+            cairo_destroy(cr);
+            cairo_surface_destroy(cs);
+            fprintf(stderr, "lightsd dump: %s (theme %s)\n", out,
+                    theme_name);
+        }
+        return 0;
+    }
+
     /* season gate, same as snowd */
     {
         char path[256], buf[64] = "";
