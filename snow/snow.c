@@ -171,6 +171,8 @@ static void buffer_init(struct buffer *b) {
 static uint32_t last_ms;
 static int frame_count;
 static uint32_t fps_start_ms;
+static double draw_ms_total;
+static int draw_ms_count, skip_count;
 
 static void draw_frame(void);
 
@@ -190,9 +192,14 @@ static void frame_done(void *data, struct wl_callback *cb,
     }
     frame_count++;
     if (ms - fps_start_ms >= 5000 && fps_start_ms) {
-        fprintf(stderr, "snowd: %.1f fps\n",
-                frame_count * 1000.0 / (ms - fps_start_ms));
+        fprintf(stderr, "snowd: %.1f fps, draw %.1f ms, skips %d\n",
+                frame_count * 1000.0 / (ms - fps_start_ms),
+                draw_ms_count ? draw_ms_total / draw_ms_count : 0,
+                skip_count);
         frame_count = 0;
+        draw_ms_total = 0;
+        draw_ms_count = 0;
+        skip_count = 0;
         fps_start_ms = ms;
     }
     if (!fps_start_ms)
@@ -210,11 +217,19 @@ static void draw_frame(void) {
             b = &bufs[i];
             break;
         }
-    if (!b)
+    if (!b) {
+        skip_count++;
         return; /* compositor behind: skip, next release retries */
+    }
     if (!b->wlbuf)
         buffer_init(b);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     buffer_draw(b);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    draw_ms_total += (t1.tv_sec - t0.tv_sec) * 1000.0
+                     + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    draw_ms_count++;
     b->busy = true;
     wl_surface_attach(surface, b->wlbuf, 0, 0);
     struct wl_callback *cb = wl_surface_frame(surface);
