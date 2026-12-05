@@ -269,6 +269,39 @@ in `assets/fonts/`. (History: Liberation Sans was the face until
 2026-11-28; Fredoka is installed but unused — the rounded clock
 experiment was dropped by Boss's word.)
 
+### 3.1 Season packs (added 2026-12-04)
+
+A season pack swaps the whole palette pair (light + dark) and switches
+on a decoration layer, without touching the board's information
+architecture or any data seam. Selected by `~/board/season_override`
+(contents = the pack name) or the `--season` CLI flag; board.py reads
+the file on **every render**, so a swap lands on boardd's next
+30-second cycle with no restart. Unknown/absent = the standard board.
+
+**`christmas`** (the first pack): holly-green + cream + crimson
+palettes; string lights with glow across the top of the frame; pine
+garlands with berries and gold baubles on the green panels, the
+recipe card, and as a frame around the portrait print (gold star on
+top); bauble bullets in the dinner box; a crimson current-row bar;
+falling snow; snow drifts along the bottom edge (light theme only —
+the night tint would turn them peach). Headers and dish names set in
+**Mountains of Christmas** (in `assets/fonts/`, installed to
+`~/.local/share/fonts/` like Nunito); `font(..., display=True)`
+returns that face **only while the pack is active** and falls back to
+Nunito otherwise, so the same call sites serve both boards. Body type
+stays Nunito. The pack also has a soundtrack: a synthesized lofi
+"Silent Night" loop (public-domain carol; `scripts/lofi_christmas.py`
+renders `~/board/themes/christmas/lofi_loop.wav` on the Pi in ~25 s),
+looped by the `xmas-music.service` user unit via `pw-play` through
+PipeWire — it mixes with Soloist on the same HDMI sink, and the sink
+volume governs loudness.
+
+**Swapping:** `~/board/set_season.sh christmas` / `~/board/set_season.sh off`
+writes/removes the override AND starts/stops the pack's extras (the
+music today). Adding a future pack = a `SEASON_PALETTES` entry in
+board.py, its gated decorations, and one more `case` arm in
+set_season.sh.
+
 ---
 
 ## 4. Data and parameters
@@ -538,7 +571,8 @@ whenever the Pi is booted; there is nothing to start by hand.
 | File | Contents | Effect |
 |---|---|---|
 | `theme_override` | `light` / `dark` | Beats sun-driven auto |
-| `recipe_override` | `on` / `off` | Beats the 16:00–20:00 window |
+| `season_override` | pack name (e.g. `christmas`) | Season pack (§3.1); prefer `set_season.sh` so pack extras (music) follow |
+| `recipe_override` | `on` / `off` | Beats the 17:00–20:00 window |
 | `page_override` | `inventory` | Renders the Inventory Overview page (§2.5) instead of the main board |
 | `pantry.json` | see §4.3 | The pantry section's data |
 | `inventory.json` | see §2.5 | The Inventory Overview page's data |
@@ -624,6 +658,14 @@ of `board.py`.
   inventory noise. Don't re-add raw out/low counts.
 - Household quiet rule: no *spoken* announcements before 10:00 AM.
   (The board itself is silent and always fine.)
+- **Kelsie's reminders belong on the board** (Kelsie via Maddy,
+  2026-12-02): her open Reminders are a big part of her daily
+  planning — when she supplies the day's list, every item goes into
+  `day_outline.json` explicitly (timed ones as timed rows, the rest
+  as ANYTIME rows / daypart lines), not collapsed into a summary.
+  **Exception, absolute: medication and supplement reminders are
+  private nudges for Kelsie only — never on the board, never a
+  topic of daily discussion.**
 - Inventory truth lives in Supabase and is Maddy's to keep. The
   board only reads it (via Secundo's fetch); it never writes back.
 
