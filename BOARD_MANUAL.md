@@ -308,7 +308,7 @@ render also saves a lights-free strip base (`strip_base.png`) and
 the resolved theme (`theme_now`), and boardd's lights ticker
 thread rebuilds just that strip once a second with the bulb-color
 phase stepped (bulb k wears palette[(k + phase) % 4]), pastes it
-over the current frame, and swaps `board_tick.png`. The ticker
+over the current frame, and swaps `board_tick.jpg`. The ticker
 follows the announcement etiquette, stands down on any other
 page, and hands the screen back to `board.png` when the season
 ends — swapping seasons stays a one-file change.
