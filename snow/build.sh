@@ -1,0 +1,17 @@
+#!/bin/sh
+# Build snowd on the Pi. Needs: gcc, libwayland-dev,
+# libwayland-bin (wayland-scanner), libcairo2-dev.
+set -e
+cd "$(dirname "$0")"
+XML=wlr-layer-shell-unstable-v1.xml
+if [ ! -f "$XML" ]; then
+    curl -sL -o "$XML" \
+      https://raw.githubusercontent.com/swaywm/wlr-protocols/master/unstable/wlr-layer-shell-unstable-v1.xml
+fi
+wayland-scanner client-header "$XML" \
+    wlr-layer-shell-unstable-v1-client-protocol.h
+wayland-scanner private-code "$XML" wlr-layer-shell-protocol.c
+gcc -O2 -std=c11 -Wall -Wextra -o snowd snow.c \
+    wlr-layer-shell-protocol.c \
+    $(pkg-config --cflags --libs wayland-client cairo) -lm
+echo "built: $(ls -la snowd | awk '{print $5}') bytes"
