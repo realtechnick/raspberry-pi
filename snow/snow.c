@@ -81,49 +81,126 @@ static float flake_x(const struct flake *f) {
            * f->amp;
 }
 
-/* erase the flakes this buffer last drew, draw them at their
- * current positions, and damage exactly those regions */
+/* Flakes are drawn from pre-rendered sprites (a radial-gradient
+ * disc per size, rendered once at startup): per frame a flake
+ * costs one raw-memory erase of its old box plus one clipped
+ * sprite blit. Drawing arcs per flake per frame cost ~16 ms —
+ * sprites bring it to ~2-3 ms. Damage is batched: the buffer is
+ * divided into a grid of cells, cells touched by any old/new
+ * flake box are marked, and runs of marked cells per row are
+ * merged into single damage rects (~tens of protocol calls per
+ * frame instead of ~520). */
+#define NSPRITES 8
+static cairo_surface_t *sprites[NSPRITES];
+static const int sprite_rad[NSPRITES] = {4, 5, 6, 7, 8, 9, 10, 11};
+
+static void sprites_init(void) {
+    for (int i = 0; i < NSPRITES; i++) {
+        int R = sprite_rad[i], S = 2 * R;
+        cairo_surface_t *s = cairo_image_surface_create(
+            CAIRO_FORMAT_ARGB32, S, S);
+        cairo_t *c = cairo_create(s);
+        cairo_pattern_t *g = cairo_pattern_create_radial(
+            R, R, 0, R, R, R);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, 1, 1, 1, 1.0);
+        cairo_pattern_add_color_stop_rgba(g, 0.35, 1, 1, 1, 0.55);
+        cairo_pattern_add_color_stop_rgba(g, 0.62, 1, 1, 1, 0.16);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, 1, 1, 1, 0.0);
+        cairo_set_source(c, g);
+        cairo_arc(c, R, R, R, 0, 6.2832f);
+        cairo_fill(c);
+        cairo_pattern_destroy(g);
+        cairo_destroy(c);
+        cairo_surface_flush(s);
+        sprites[i] = s;
+    }
+}
+
+static int sprite_for(float r) {
+    int need = (int)(r * 2.3f) + 1;
+    for (int i = 0; i < NSPRITES; i++)
+        if (sprite_rad[i] >= need)
+            return i;
+    return NSPRITES - 1;
+}
+
+#define CELL 120
+#define COLS (BW / CELL)
+#define ROWS (BH / CELL)
+static bool cell_mark[COLS * ROWS];
+
+static void mark_cells(int x, int y, int w, int h) {
+    int cx0 = x / CELL, cy0 = y / CELL;
+    int cx1 = (x + w - 1) / CELL, cy1 = (y + h - 1) / CELL;
+    if (cx0 < 0) cx0 = 0;
+    if (cy0 < 0) cy0 = 0;
+    if (cx1 >= COLS) cx1 = COLS - 1;
+    if (cy1 >= ROWS) cy1 = ROWS - 1;
+    for (int cy = cy0; cy <= cy1; cy++)
+        for (int cx = cx0; cx <= cx1; cx++)
+            cell_mark[cy * COLS + cx] = true;
+}
+
+static void erase_box(struct buffer *b, int x, int y, int w, int h) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > BW) w = BW - x;
+    if (y + h > BH) h = BH - y;
+    if (w <= 0 || h <= 0)
+        return;
+    for (int row = 0; row < h; row++)
+        memset(b->px + (size_t)(y + row) * BW * 4 + (size_t)x * 4,
+               0, (size_t)w * 4);
+}
+
 static void buffer_draw(struct buffer *b) {
     cairo_t *cr = b->cr;
+    memset(cell_mark, 0, sizeof(cell_mark));
     if (!b->init) {
-        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-        cairo_paint(cr);
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        memset(b->px, 0, (size_t)BW * BH * 4);
         wl_surface_damage_buffer(surface, 0, 0, BW, BH);
         b->init = true;
     } else {
-        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         for (int i = 0; i < NFLAKES; i++) {
-            float hr = b->dr[i] * 2.3f + 2;
-            int x = (int)(b->dx[i] - hr), y = (int)(b->dy[i] - hr);
-            int w = (int)(2 * hr), h = (int)(2 * hr);
-            cairo_save(cr);
-            cairo_rectangle(cr, x, y, w, h);
-            cairo_clip(cr);
-            cairo_paint(cr);
-            cairo_restore(cr);
-            wl_surface_damage_buffer(surface, x, y, w, h);
+            int R = (int)b->dr[i] + 2;
+            int x = (int)b->dx[i] - R, y = (int)b->dy[i] - R;
+            erase_box(b, x, y, 2 * R, 2 * R);
+            mark_cells(x, y, 2 * R, 2 * R);
         }
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
     }
     for (int i = 0; i < NFLAKES; i++) {
         struct flake *f = &flakes[i];
         float x = flake_x(f), y = f->y;
-        float hr = f->r * 2.3f + 2;
-        cairo_set_source_rgba(cr, 1, 1, 1, f->alpha * 0.16f);
-        cairo_arc(cr, x, y, f->r * 2.3f, 0, 6.2832f);
-        cairo_fill(cr);
-        cairo_set_source_rgba(cr, 1, 1, 1, f->alpha);
-        cairo_arc(cr, x, y, f->r, 0, 6.2832f);
-        cairo_fill(cr);
-        wl_surface_damage_buffer(surface, (int)(x - hr),
-                                 (int)(y - hr), (int)(2 * hr),
-                                 (int)(2 * hr));
+        int si = sprite_for(f->r);
+        int R = sprite_rad[si];
+        cairo_save(cr);
+        cairo_rectangle(cr, (int)x - R, (int)y - R, 2 * R, 2 * R);
+        cairo_clip(cr);
+        cairo_set_source_surface(cr, sprites[si], (int)x - R,
+                                 (int)y - R);
+        cairo_paint_with_alpha(cr, f->alpha);
+        cairo_restore(cr);
+        mark_cells((int)x - R, (int)y - R, 2 * R, 2 * R);
         b->dx[i] = x;
         b->dy[i] = y;
-        b->dr[i] = f->r;
+        b->dr[i] = (float)R;
     }
     cairo_surface_flush(b->cs);
+    for (int cy = 0; cy < ROWS; cy++) {
+        int cx = 0;
+        while (cx < COLS) {
+            if (!cell_mark[cy * COLS + cx]) {
+                cx++;
+                continue;
+            }
+            int start = cx;
+            while (cx < COLS && cell_mark[cy * COLS + cx])
+                cx++;
+            wl_surface_damage_buffer(surface, start * CELL,
+                                     cy * CELL,
+                                     (cx - start) * CELL, CELL);
+        }
+    }
 }
 
 static void buffer_release(void *data, struct wl_buffer *wlbuf) {
@@ -292,6 +369,7 @@ int main(void) {
     srand((unsigned)(time(NULL) ^ getpid()));
     for (int i = 0; i < NFLAKES; i++)
         flake_reset(&flakes[i], true);
+    sprites_init();
 
     struct wl_display *display = wl_display_connect(NULL);
     if (!display) {
