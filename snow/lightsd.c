@@ -253,11 +253,19 @@ static void layer_configure(void *data,
         fprintf(stderr, "lightsd: configured %ux%u\n", w, h);
     }
 }
+static volatile int surface_closed;
 static void layer_closed(void *data,
                          struct zwlr_layer_surface_v1 *ls) {
     (void)data;
     (void)ls;
-    exit(0);
+    /* sway closes layer surfaces that have no live output to
+     * sit on — e.g. lightsd starting while the panel is off.
+     * Don't die: flag it and let main tear down and retry, so
+     * the lights appear on their own when the panel wakes.
+     * (snowd exits on closed instead; it is created while the
+     * output is on and survives a disable. Same hardening is
+     * owed there — noted in the manual.) */
+    surface_closed = 1;
 }
 static const struct zwlr_layer_surface_v1_listener layer_listener = {
     .configure = layer_configure,
@@ -317,26 +325,48 @@ int main(void) {
         fprintf(stderr, "lightsd: missing globals\n");
         return 1;
     }
-    surface = wl_compositor_create_surface(compositor);
-    layer_surface = zwlr_layer_shell_v1_get_layer_surface(
-        layer_shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
-        "lights");
-    zwlr_layer_surface_v1_add_listener(layer_surface,
-                                       &layer_listener, NULL);
-    zwlr_layer_surface_v1_set_anchor(
-        layer_surface,
-        ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
-            | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
-            | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 0);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(
-        layer_surface,
-        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-    zwlr_layer_surface_v1_set_size(layer_surface, SW, SH);
-    wl_surface_commit(surface);
-
     int drawn_phase = -1;
     while (1) {
+        if (!layer_surface) {
+            surface = wl_compositor_create_surface(compositor);
+            layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+                layer_shell, surface, NULL,
+                ZWLR_LAYER_SHELL_V1_LAYER_TOP, "lights");
+            zwlr_layer_surface_v1_add_listener(layer_surface,
+                                               &layer_listener,
+                                               NULL);
+            zwlr_layer_surface_v1_set_anchor(
+                layer_surface,
+                ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+                    | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+                    | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+            zwlr_layer_surface_v1_set_exclusive_zone(
+                layer_surface, 0);
+            zwlr_layer_surface_v1_set_keyboard_interactivity(
+                layer_surface,
+                ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+            zwlr_layer_surface_v1_set_size(layer_surface, SW, SH);
+            wl_surface_commit(surface);
+            wl_display_flush(display);
+        }
+        if (surface_closed) {
+            zwlr_layer_surface_v1_destroy(layer_surface);
+            layer_surface = NULL;
+            wl_surface_destroy(surface);
+            surface = NULL;
+            configured = false;
+            drawn_phase = -1;
+            surface_closed = 0;
+            for (int i = 0; i < NBUF; i++)
+                bufs[i].busy = false;
+            /* wait ~2s before retrying (the display dispatch
+             * doubles as the sleep) */
+            struct timespec wait;
+            clock_gettime(CLOCK_REALTIME, &wait);
+            wait.tv_sec += 2;
+            wl_display_dispatch_timeout(display, &wait);
+            continue;
+        }
         /* wake at the next wall-clock second boundary — this
          * libwayland's dispatch_timeout takes an absolute
          * timespec deadline, not milliseconds */
