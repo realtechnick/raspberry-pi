@@ -15,6 +15,7 @@ case "$1" in
     christmas)
         echo christmas > "$HOME/board/season_override"
         systemctl --user start xmas-music.service
+        systemctl --user start lightsd.service
         systemctl --user start snowd.service
         echo "season: christmas"
         ;;
@@ -22,6 +23,7 @@ case "$1" in
         rm -f "$HOME/board/season_override"
         systemctl --user stop xmas-music.service 2>/dev/null
         systemctl --user stop snowd.service 2>/dev/null
+        systemctl --user stop lightsd.service 2>/dev/null
         echo "season: off (standard board)"
         ;;
     *)
