@@ -303,18 +303,28 @@ warm ones are deliberately dry and in tune.) `music-loop.sh`
 cycles the tunes folder in filename order under the
 `xmas-music.service` user unit via `pw-play` through PipeWire — it
 mixes with Soloist on the same HDMI sink, and the sink volume
-governs loudness. The string lights are **animated**: every
-render also saves a lights-free strip base (`strip_base.png`) and
-the resolved theme (`theme_now`). Once per board cycle boardd's
-lights ticker pre-builds two frames — the board with the strip
-drawn at bulb phase 0 and phase 2, so each bulb toggles to the
-opposite color — and then simply swaps between those two files
-once a second; no rendering happens in the swap loop (a
-render-per-second version flashed the whole screen on every swap
-and ran the Pi hot). The ticker follows the announcement
-etiquette, stands down on any other page, and hands the screen
-back to `board.png` when the season ends — swapping seasons
-stays a one-file change. **Falling snow** falls over all of it:
+governs loudness. The string lights are **animated by an
+overlay**: `lightsd` (`snow/lightsd.c`) holds a transparent
+layer-shell surface the size of the strip alone (3840×280,
+native res) on the TOP layer and redraws the strands in place
+once a second — phase = wall-clock seconds % 4, the full
+four-color chase. It is a cairo port of board.py's
+`draw_strands()` (kept in board.py as the reference; render()
+no longer calls it, and the board renders strand-free) and
+pre-tints its colors from `theme_now`, which every render
+still writes. It replaced the swap-frame ticker (2026-12-05,
+Boss's call once the snow overlay proved the pattern): the
+ticker pre-built two full 4K JPEGs per board cycle and swapped
+them via swaybg — ~68 MB of transient churn per cycle in
+boardd, and the swaps were the compositor's most expensive
+moment. lightsd costs ~12 MB resident and ~0% CPU; boardd no
+longer builds anything for the lights. One protocol gotcha:
+sway CLOSES a layer surface created while its output is
+disabled (panel off) — lightsd treats `closed` as retry-in-2s,
+not death, so it is patient while the panel is off and appears
+on its own at wake. (snowd still exits on closed; it is
+created while the output is on and survives a disable, but the
+same hardening is owed there.) **Falling snow** falls over all of it:
 `snowd` (`snow/snow.c`, built on the Pi by `snow/build.sh`) is a
 native layer-shell client holding a transparent surface on the
 TOP layer — it snows over announcement cards too — and animates
@@ -327,18 +337,17 @@ snow rendered 1:1 in the top-left quadrant until the viewporter
 replaced it (Boss's catch, 2026-12-04). Frame callbacks pace it
 to the panel's refresh; on the production stack it sustains
 ~26 of the 30 fps (the snow code needs ~4 ms of each 33 ms
-frame). The lost frames are not spread evenly — they cluster
-on the lights ticker's once-a-second swaybg swaps, the
-compositor's most expensive moment; with a card up the ticker
-stands down and the snow runs smooth (Boss's diagnosis,
-confirmed against the etiquette code the same night). The
-eventual cure for the hitch is drawing the lights in an overlay
-client like this one instead of swapping swaybg images;
-unbuilt, Boss's call.
+frame). The lost frames were not spread evenly — they
+clustered on the lights ticker's once-a-second swaybg swaps,
+the compositor's most expensive moment (Boss's diagnosis,
+confirmed against the etiquette code the same night); the
+lightsd migration above removed those swaps entirely, so the
+snow should run at whatever the bare composition budget
+allows — in-room confirmation pending Boss's eyes.
 It runs as the `snowd.service` user unit, enabled at boot but
 self-gating on `season_override`, and `set_season.sh`
-starts/stops it with the pack. If it dies, the board underneath
-is untouched.
+starts/stops it (and lightsd) with the pack. If either overlay
+dies, the board underneath is untouched.
 
 **Swapping:** `~/board/set_season.sh christmas` / `~/board/set_season.sh off`
 writes/removes the override AND starts/stops the pack's extras (the
