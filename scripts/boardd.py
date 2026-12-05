@@ -22,14 +22,13 @@ restores the board by itself. No workspace switching: swaybg is
 per-output, so the swap never yanks Boss off the workspace he's
 using. The music fast path follows the same etiquette.
 
-Lights mode (2026-12-04): while the christmas season pack is
-live, a ticker thread animates the string lights. Per 30s board
-cycle it pre-builds TWO frames — the current board with the
-strip drawn at bulb phase 0 and at phase 2 (each bulb toggles
-to the opposite color) — and then simply swaps between those
-two files once a second; no rendering happens in the swap loop
-(a render-per-second version flashed the whole screen on every
-swap and ran the Pi hot — Boss's call, and he was right). Same
+Lights (2026-12-05): the christmas string lights are NOT this
+daemon's job any more — lightsd, a layer-shell overlay client
+(snow/lightsd.c), draws and animates them live. The swap-frame
+ticker that used to live here (two pre-built 4K JPEGs swapped
+once a second) was retired at Boss's word once the snow overlay
+proved the pattern: the builds churned ~68 MB a cycle and the
+swaps hitched the snow. Same
 etiquette: it never swaps over a pulse or a foreign background,
 and it hands the screen back to board.png when the season ends.
 """
@@ -45,8 +44,6 @@ import time
 HOME = os.path.expanduser("~")
 BOARD = os.path.join(HOME, "board", "board.py")
 BOARD_PNG = os.path.join(HOME, "board", "board.png")
-SWAP_A = os.path.join(HOME, "board", "board_swap_a.jpg")
-SWAP_B = os.path.join(HOME, "board", "board_swap_b.jpg")
 LOG = os.path.join(HOME, "board", "boardd.log")
 XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
 SWAP_LOCK = threading.Lock()
@@ -198,139 +195,8 @@ def np_state():
         return False
 
 
-def season_now():
-    try:
-        with open(os.path.join(HOME, "board",
-                               "season_override")) as f:
-            return f.read().strip() or None
-    except Exception:
-        return None
-
-
-def load_boardmod():
-    spec = importlib.util.spec_from_file_location("boardmod",
-                                                  BOARD)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
-class LightsTicker(threading.Thread):
-    """Christmas string-lights animation (Boss, 2026-12-04): while
-    the christmas pack is live, the two swap frames are QUEUED UP
-    once per board cycle — the current frame with the strip drawn
-    at bulb phase 0 and at phase 2, so each bulb toggles between
-    opposite colors — and the ticker then just swaps between
-    those two ready files once a second. No rendering in the swap
-    loop: the first version rebuilt the frame every second, which
-    flashed the whole screen on each swap (the old swaybg was
-    retired before the new one had decoded) and kept the CPU
-    busy enough to heat the Pi. Frames are JPEG q92 (a 4K PNG
-    encode costs ~0.9s on this Pi, JPEG ~0.12s — and the swap
-    settle can stay generous, which is what kills the flash).
-    Rebuilds happen when board.png or strip_base.png changes
-    (a full render, or an np tile re-basing the frame). Follows
-    the same announcement etiquette as every other path: never
-    swap while a pulse runs or a foreign swaybg owns the
-    background."""
-
-    def __init__(self, boardmod):
-        super().__init__(daemon=True)
-        self.bm = boardmod
-        self.built_key = None
-        self.which = 0
-        self.active = False
-
-    def _mtimes(self):
-        """(board.png, strip_base.png) mtimes, or None if either
-        is missing. The images themselves are NOT cached — on a
-        1GB Pi the daemon loads them per rebuild and lets the
-        memory go (Boss, 2026-12-04: keep as much free as
-        possible)."""
-        try:
-            return (os.path.getmtime(BOARD_PNG),
-                    os.path.getmtime(self.bm.STRIP_OUT))
-        except Exception:
-            return None
-
-    def _foreign_bg(self):
-        return any(not daemon_owned(p)
-                   for _, p in swaybg_images())
-
-    def _build(self, key):
-        """Queue the two swap frames for the current board cycle:
-        phase 0 and phase 2 over the lights-free strip base.
-        Loads the frame + strip from disk, builds, releases."""
-        from PIL import Image
-        bm = self.bm
-        theme = "dark"
-        try:
-            with open(bm.THEME_NOW) as f:
-                theme = f.read().strip() or "dark"
-        except Exception:
-            pass
-        frame = Image.open(BOARD_PNG).convert("RGB")
-        frame.load()  # board.png is written non-atomically;
-        # a torn read raises here and the build retries next tick
-        base_strip = Image.open(bm.STRIP_OUT).convert("RGB")
-        base_strip.load()
-        for phase, path in ((0, SWAP_A), (2, SWAP_B)):
-            img = frame.copy()
-            strip = base_strip.copy()
-            bm.draw_strands(strip, theme, phase=phase)
-            img.paste(strip, (0, 0))
-            img.save(path, quality=92)
-            del img, strip
-        del frame, base_strip
-        try:
-            import ctypes
-            ctypes.CDLL("libc.so.6").malloc_trim(0)
-        except Exception:
-            pass
-        self.built_key = key
-
-    def run(self):
-        next_tick = time.time()
-        while True:
-            try:
-                on = (season_now() == "christmas"
-                      and not page_arg())
-                if on:
-                    key = self._mtimes()
-                    if key is not None:
-                        if not self.active:
-                            log("lights ticker on")
-                            self.active = True
-                        if self.built_key != key:
-                            try:
-                                self._build(key)
-                            except Exception:
-                                pass  # torn read: retry next tick
-                        if not pulse_running() \
-                                and not self._foreign_bg():
-                            do_swap(SWAP_A if self.which == 0
-                                    else SWAP_B, settle=0.7)
-                            self.which ^= 1
-                elif self.active:
-                    log("lights ticker off")
-                    self.active = False
-                    do_swap(BOARD_PNG)
-            except Exception as e:
-                log(f"lights error: {e}")
-            next_tick += 1.0
-            delay = next_tick - time.time()
-            if delay < 0.05:
-                next_tick = time.time()
-                delay = 0.05
-            time.sleep(delay)
-
-
 def main():
     log("boardd start (music mode)")
-    try:
-        LightsTicker(load_boardmod()).start()
-    except Exception as e:
-        log(f"lights ticker unavailable: {e}")
     next_full = 0.0
     music = False
     last_uri = None
