@@ -27,7 +27,7 @@ live, a ticker thread re-phases the string lights once a second
 — board.py saves a lights-free strip base (strip_base.png) and
 the resolved theme (theme_now) on every render; the ticker
 rebuilds just that strip with the next bulb-color phase, pastes
-it over the current frame, and swaps board_tick.png. Same
+it over the current frame, and swaps board_tick.jpg. Same
 etiquette: it never swaps over a pulse or a foreign background,
 and it hands the screen back to board.png when the season ends.
 """
@@ -43,7 +43,7 @@ import time
 HOME = os.path.expanduser("~")
 BOARD = os.path.join(HOME, "board", "board.py")
 BOARD_PNG = os.path.join(HOME, "board", "board.png")
-TICK_PNG = os.path.join(HOME, "board", "board_tick.png")
+TICK_PNG = os.path.join(HOME, "board", "board_tick.jpg")
 LOG = os.path.join(HOME, "board", "boardd.log")
 XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
 SWAP_LOCK = threading.Lock()
@@ -214,7 +214,7 @@ class LightsTicker(threading.Thread):
     loop blocks for seconds on full renders and np tiles. The
     strip base (lights-free, saved by board.py each render) is
     pasted over the current frame, strands drawn by board.py's
-    own draw_strands, saved to board_tick.png and swapped —
+    own draw_strands, saved to board_tick.jpg (JPEG q92: a PNG encode costs ~0.9s on the Pi, JPEG ~0.12s — that difference is the 1s cadence) and swapped —
     following the same announcement etiquette as every other
     path: never swap while a pulse runs or a foreign swaybg
     (announcement/alert) owns the background."""
@@ -279,7 +279,7 @@ class LightsTicker(threading.Thread):
                                 strip, theme,
                                 phase=int(time.time()) % 4)
                             img.paste(strip, (0, 0))
-                            img.save(TICK_PNG, compress_level=1)
+                            img.save(TICK_PNG, quality=92)
                             do_swap(TICK_PNG, settle=0.25)
                 elif self.active:
                     log("lights ticker off")
