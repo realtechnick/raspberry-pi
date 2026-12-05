@@ -131,15 +131,21 @@ def recipe_arg():
     return []
 
 
+def daemon_owned(path):
+    """A swaybg image is ours if it is a board frame in ~/board
+    (board.png, board_tick.jpg, retired names included) —
+    announcement cards live in ~/announce and stay foreign."""
+    return (os.path.dirname(path) == os.path.join(HOME, "board")
+            and os.path.basename(path).startswith("board"))
+
+
 def do_swap(path=BOARD_PNG, settle=0.8):
     """Point swaybg at a daemon-owned frame (new process first,
     then retire the old) — unless an announcement or alert owns
     the screen. Serialized: the lights ticker swaps too."""
     with SWAP_LOCK:
         imgs = swaybg_images()
-        owned = imgs and all(
-            p.endswith("board.png") or p == TICK_PNG
-            for _, p in imgs)
+        owned = imgs and all(daemon_owned(p) for _, p in imgs)
         if not imgs or owned:
             env = sway_env()
             old = [pid for pid, _ in imgs]
@@ -246,9 +252,8 @@ class LightsTicker(threading.Thread):
                     pass
 
     def _foreign_bg(self):
-        imgs = swaybg_images()
-        return any(not (p.endswith("board.png") or p == TICK_PNG)
-                   for _, p in imgs)
+        return any(not daemon_owned(p)
+                   for _, p in swaybg_images())
 
     def run(self):
         bm = self.bm
