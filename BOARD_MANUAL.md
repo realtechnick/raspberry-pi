@@ -305,13 +305,16 @@ cycles the tunes folder in filename order under the
 mixes with Soloist on the same HDMI sink, and the sink volume
 governs loudness. The string lights are **animated**: every
 render also saves a lights-free strip base (`strip_base.png`) and
-the resolved theme (`theme_now`), and boardd's lights ticker
-thread rebuilds just that strip once a second with the bulb-color
-phase stepped (bulb k wears palette[(k + phase) % 4]), pastes it
-over the current frame, and swaps `board_tick.jpg`. The ticker
-follows the announcement etiquette, stands down on any other
-page, and hands the screen back to `board.png` when the season
-ends — swapping seasons stays a one-file change.
+the resolved theme (`theme_now`). Once per board cycle boardd's
+lights ticker pre-builds two frames — the board with the strip
+drawn at bulb phase 0 and phase 2, so each bulb toggles to the
+opposite color — and then simply swaps between those two files
+once a second; no rendering happens in the swap loop (a
+render-per-second version flashed the whole screen on every swap
+and ran the Pi hot). The ticker follows the announcement
+etiquette, stands down on any other page, and hands the screen
+back to `board.png` when the season ends — swapping seasons
+stays a one-file change.
 
 **Swapping:** `~/board/set_season.sh christmas` / `~/board/set_season.sh off`
 writes/removes the override AND starts/stops the pack's extras (the
