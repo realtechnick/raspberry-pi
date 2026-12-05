@@ -241,6 +241,17 @@ static uint32_t last_ms;
  * instead of doubling it. */
 static uint32_t last_frame_wall;
 static int cur_gen;
+/* output-cycle hardening (2026-12-05 evening): sway can
+ * orphan a layer surface across an output disable/enable —
+ * no closed event, no presentation, process healthy (the
+ * 3 PM wake: snow frozen, watchdog re-arming a dead surface
+ * forever). Defenses: closed now recreates instead of
+ * exiting; a stall that survives one re-arm recreates the
+ * surface; a surface that never configures recreates too. */
+static volatile int surface_closed;
+static int stall_rearms;
+static uint32_t surface_created_wall;
+static uint32_t recreate_after;
 static uint32_t wall_now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -259,6 +270,7 @@ static void frame_done(void *data, struct wl_callback *cb,
     last_frame_wall = wall_now_ms();
     if ((int)(intptr_t)data != cur_gen)
         return; /* stale chain retired by a watchdog re-arm */
+    stall_rearms = 0;
 
     float dt = last_ms ? (ms - last_ms) / 1000.0f : 0.033f;
     if (dt > 0.1f)
@@ -330,6 +342,7 @@ static void layer_configure(void *data,
     if (!configured) {
         configured = true;
         last_frame_wall = wall_now_ms();
+        stall_rearms = 0;
         fprintf(stderr, "snowd: configured %ux%u\n", w, h);
         draw_frame();
     }
@@ -338,12 +351,68 @@ static void layer_closed(void *data,
                          struct zwlr_layer_surface_v1 *ls) {
     (void)data;
     (void)ls;
-    exit(0);
+    /* recreate, don't exit: the main loop tears down and
+     * rebuilds the surface (lightsd's pattern, adopted
+     * 2026-12-05 after the output-cycle orphaning) */
+    surface_closed = 1;
 }
+
+static void destroy_surface(void) {
+    if (layer_surface)
+        zwlr_layer_surface_v1_destroy(layer_surface);
+    layer_surface = NULL;
+    if (viewport)
+        wp_viewport_destroy(viewport);
+    viewport = NULL;
+    if (surface)
+        wl_surface_destroy(surface);
+    surface = NULL;
+    configured = false;
+    cur_gen++;
+    for (int i = 0; i < NBUF; i++)
+        bufs[i].busy = false;
+}
+
 static const struct zwlr_layer_surface_v1_listener layer_listener = {
     .configure = layer_configure,
     .closed = layer_closed,
 };
+
+static void create_surface(void) {
+    surface = wl_compositor_create_surface(compositor);
+    /* The buffer is 1920x1080 and must cover the whole 4K
+     * output. wl_surface_set_buffer_scale did NOT achieve that
+     * under sway/wlroots for this layer surface — the snow
+     * rendered 1:1 in the top-left quadrant (Boss's report,
+     * 2026-12-04). The viewporter destination is the explicit
+     * mechanism: it fixes the surface's logical size at
+     * 3840x2160 and the compositor scales the buffer into it. */
+    viewport = wp_viewporter_get_viewport(viewporter, surface);
+    wp_viewport_set_destination(viewport, 3840, 2160);
+    layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+        layer_shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+        "snow");
+    zwlr_layer_surface_v1_add_listener(layer_surface,
+                                       &layer_listener, NULL);
+    zwlr_layer_surface_v1_set_anchor(
+        layer_surface,
+        ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 0);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(
+        layer_surface,
+        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    /* explicit size, not (0,0): with (0,0) sway granted the full
+     * output at configure time but the composited result still
+     * landed at buffer size — the surface never actually scaled
+     * (Boss's report, 2026-12-04: snow in the top-left quadrant
+     * only). Scaling is the viewport's job (above). */
+    zwlr_layer_surface_v1_set_size(layer_surface, 3840, 2160);
+    wl_surface_commit(surface);
+    surface_created_wall = wall_now_ms();
+}
 
 static void registry_global(void *data, struct wl_registry *reg,
                             uint32_t name, const char *iface,
@@ -408,45 +477,16 @@ int main(void) {
         fprintf(stderr, "snowd: missing globals\n");
         return 1;
     }
-    surface = wl_compositor_create_surface(compositor);
-    /* The buffer is 1920x1080 and must cover the whole 4K
-     * output. wl_surface_set_buffer_scale did NOT achieve that
-     * under sway/wlroots for this layer surface — the snow
-     * rendered 1:1 in the top-left quadrant (Boss's report,
-     * 2026-12-04). The viewporter destination is the explicit
-     * mechanism: it fixes the surface's logical size at
-     * 3840x2160 and the compositor scales the buffer into it. */
-    viewport = wp_viewporter_get_viewport(viewporter, surface);
-    wp_viewport_set_destination(viewport, 3840, 2160);
-    layer_surface = zwlr_layer_shell_v1_get_layer_surface(
-        layer_shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
-        "snow");
-    zwlr_layer_surface_v1_add_listener(layer_surface,
-                                       &layer_listener, NULL);
-    zwlr_layer_surface_v1_set_anchor(
-        layer_surface,
-        ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
-            | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-            | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
-            | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 0);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(
-        layer_surface,
-        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-    /* explicit size, not (0,0): with (0,0) sway granted the full
-     * output at configure time but the composited result still
-     * landed at buffer size — the surface never actually scaled
-     * (Boss's report, 2026-12-04: snow in the top-left quadrant
-     * only). Scaling is the viewport's job (above). */
-    zwlr_layer_surface_v1_set_size(layer_surface, 3840, 2160);
-    wl_surface_commit(surface);
+    create_surface();
 
     /* timed dispatch (poll on the display fd, 250 ms cap) so
      * the watchdog can notice a dead frame-callback chain: if
      * no callback lands for 2 s while configured, bump the
      * generation and draw again, which requests a fresh
      * callback. The stale chain, if it ever fires, sees an old
-     * generation and retires itself. */
+     * generation and retires itself. A stall that survives one
+     * re-arm escalates to a surface recreation (see the
+     * hardening note at the state globals). */
     for (;;) {
         while (wl_display_prepare_read(display) != 0)
             wl_display_dispatch_pending(display);
@@ -462,10 +502,32 @@ int main(void) {
             wl_display_cancel_read(display);
         if (wl_display_dispatch_pending(display) < 0)
             break;
+        if (surface_closed) {
+            destroy_surface();
+            surface_closed = 0;
+            recreate_after = wall_now_ms() + 2000;
+        }
+        if (!surface && wall_now_ms() >= recreate_after)
+            create_surface();
+        if (surface && !configured
+            && wall_now_ms() - surface_created_wall > 5000) {
+            fprintf(stderr, "snowd: never configured, "
+                            "recreating\n");
+            surface_closed = 1;
+            continue;
+        }
         if (configured
             && wall_now_ms() - last_frame_wall > 2000) {
+            if (stall_rearms >= 1) {
+                fprintf(stderr, "snowd: surface presumed "
+                                "orphaned, recreating\n");
+                stall_rearms = 0;
+                surface_closed = 1;
+                continue;
+            }
             fprintf(stderr, "snowd: frame chain stalled, "
                             "re-arming\n");
+            stall_rearms++;
             cur_gen++;
             last_frame_wall = wall_now_ms();
             draw_frame();
