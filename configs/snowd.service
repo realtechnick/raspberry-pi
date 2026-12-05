@@ -1,0 +1,11 @@
+[Unit]
+Description=Falling snow overlay (christmas season pack)
+After=graphical-session.target
+
+[Service]
+ExecStart=/home/technick/snow/snowd
+Restart=on-failure
+Environment=WAYLAND_DISPLAY=wayland-1
+
+[Install]
+WantedBy=default.target
