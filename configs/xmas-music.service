@@ -3,7 +3,7 @@ Description=Christmas pack background music (lofi loop on the panel)
 After=pipewire.service wireplumber.service
 
 [Service]
-ExecStart=/home/technick/board/music-loop.sh /home/technick/board/themes/christmas/lofi_loop.wav
+ExecStart=/home/technick/board/music-loop.sh /home/technick/board/themes/christmas/music_loop.wav
 Restart=always
 RestartSec=3
 
