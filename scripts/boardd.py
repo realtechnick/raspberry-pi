@@ -237,38 +237,31 @@ class LightsTicker(threading.Thread):
     def __init__(self, boardmod):
         super().__init__(daemon=True)
         self.bm = boardmod
-        self.frame = None
-        self.frame_mt = 0.0
-        self.strip = None
-        self.strip_mt = 0.0
         self.built_key = None
         self.which = 0
         self.active = False
 
-    def _refresh(self):
-        from PIL import Image
-        for path, attr in ((BOARD_PNG, "frame"),
-                           (self.bm.STRIP_OUT, "strip")):
-            try:
-                mt = os.path.getmtime(path)
-            except Exception:
-                continue
-            if mt != getattr(self, attr + "_mt"):
-                try:
-                    img = Image.open(path).convert("RGB")
-                    img.load()  # board.png is written non-atomically
-                    setattr(self, attr, img)
-                    setattr(self, attr + "_mt", mt)
-                except Exception:
-                    pass
+    def _mtimes(self):
+        """(board.png, strip_base.png) mtimes, or None if either
+        is missing. The images themselves are NOT cached — on a
+        1GB Pi the daemon loads them per rebuild and lets the
+        memory go (Boss, 2026-12-04: keep as much free as
+        possible)."""
+        try:
+            return (os.path.getmtime(BOARD_PNG),
+                    os.path.getmtime(self.bm.STRIP_OUT))
+        except Exception:
+            return None
 
     def _foreign_bg(self):
         return any(not daemon_owned(p)
                    for _, p in swaybg_images())
 
-    def _build(self):
+    def _build(self, key):
         """Queue the two swap frames for the current board cycle:
-        phase 0 and phase 2 over the lights-free strip base."""
+        phase 0 and phase 2 over the lights-free strip base.
+        Loads the frame + strip from disk, builds, releases."""
+        from PIL import Image
         bm = self.bm
         theme = "dark"
         try:
@@ -276,13 +269,25 @@ class LightsTicker(threading.Thread):
                 theme = f.read().strip() or "dark"
         except Exception:
             pass
+        frame = Image.open(BOARD_PNG).convert("RGB")
+        frame.load()  # board.png is written non-atomically;
+        # a torn read raises here and the build retries next tick
+        base_strip = Image.open(bm.STRIP_OUT).convert("RGB")
+        base_strip.load()
         for phase, path in ((0, SWAP_A), (2, SWAP_B)):
-            img = self.frame.copy()
-            strip = self.strip.copy()
+            img = frame.copy()
+            strip = base_strip.copy()
             bm.draw_strands(strip, theme, phase=phase)
             img.paste(strip, (0, 0))
             img.save(path, quality=92)
-        self.built_key = (self.frame_mt, self.strip_mt)
+            del img, strip
+        del frame, base_strip
+        try:
+            import ctypes
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
+        self.built_key = key
 
     def run(self):
         next_tick = time.time()
@@ -291,15 +296,16 @@ class LightsTicker(threading.Thread):
                 on = (season_now() == "christmas"
                       and not page_arg())
                 if on:
-                    self._refresh()
-                    if self.frame is not None \
-                            and self.strip is not None:
+                    key = self._mtimes()
+                    if key is not None:
                         if not self.active:
                             log("lights ticker on")
                             self.active = True
-                        if self.built_key != (self.frame_mt,
-                                              self.strip_mt):
-                            self._build()
+                        if self.built_key != key:
+                            try:
+                                self._build(key)
+                            except Exception:
+                                pass  # torn read: retry next tick
                         if not pulse_running() \
                                 and not self._foreign_bg():
                             do_swap(SWAP_A if self.which == 0
