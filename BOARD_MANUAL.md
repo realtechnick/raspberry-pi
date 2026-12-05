@@ -289,14 +289,18 @@ the night tint would turn them peach). Headers and dish names set in
 `~/.local/share/fonts/` like Nunito); `font(..., display=True)`
 returns that face **only while the pack is active** and falls back to
 Nunito otherwise, so the same call sites serve both boards. Body type
-stays Nunito. The pack also has a soundtrack: a synthesized warm,
-classic "Silent Night" loop (public-domain carol;
-`scripts/christmas_music.py` renders
-`~/board/themes/christmas/music_loop.wav` on the Pi in ~25 s) —
+stays Nunito. The pack also has a soundtrack: eleven synthesized
+public-domain carols (`scripts/christmas_music.py` renders them
+into `~/board/themes/christmas/tunes/` on the Pi, ~25 s each) —
 celesta-style lead, in-tune string pads, soft bass, a whisper of
-sleigh bell. (A first lofi arrangement — detune, echo, crackle — was
-rejected by Boss the same evening: "sounds like ghosts." The warm
-one is deliberately dry and in tune.) Looped by the
+sleigh bell. The playlist runs Silent Night, Joy to the World, The
+First Noel, Deck the Halls, What Child Is This, O Come All Ye
+Faithful, Away in a Manger, Hark the Herald, God Rest Ye Merry,
+O Christmas Tree, We Wish You a Merry Christmas — about 9 minutes
+per rotation. (A first lofi arrangement — detune, echo, crackle —
+was rejected by Boss the same evening: "sounds like ghosts." The
+warm ones are deliberately dry and in tune.) `music-loop.sh`
+cycles the tunes folder in filename order under the
 `xmas-music.service` user unit via `pw-play` through PipeWire — it
 mixes with Soloist on the same HDMI sink, and the sink volume
 governs loudness.
