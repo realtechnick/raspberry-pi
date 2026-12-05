@@ -319,11 +319,22 @@ stays a one-file change. **Falling snow** falls over all of it:
 native layer-shell client holding a transparent surface on the
 TOP layer — it snows over announcement cards too — and animates
 260 flakes as pre-rendered sprites with per-flake damage rects
-(~6% of the frame touched per frame) in a 1920×1080 buffer at
-scale 2. Frame callbacks pace it to the panel's refresh; on the
-production stack it sustains ~26 of the 30 fps (the snow code
-needs ~4 ms of each 33 ms frame; the rest is sway's 4K
-composition budget, shared with everything else on the box).
+(~6% of the frame touched per frame) in a 1920×1080 buffer. The
+buffer is scaled to the full output by a **viewporter
+destination** (3840×2160): `wl_surface_set_buffer_scale` was
+silently not applied by sway for this layer surface and the
+snow rendered 1:1 in the top-left quadrant until the viewporter
+replaced it (Boss's catch, 2026-12-04). Frame callbacks pace it
+to the panel's refresh; on the production stack it sustains
+~26 of the 30 fps (the snow code needs ~4 ms of each 33 ms
+frame). The lost frames are not spread evenly — they cluster
+on the lights ticker's once-a-second swaybg swaps, the
+compositor's most expensive moment; with a card up the ticker
+stands down and the snow runs smooth (Boss's diagnosis,
+confirmed against the etiquette code the same night). The
+eventual cure for the hitch is drawing the lights in an overlay
+client like this one instead of swapping swaybg images;
+unbuilt, Boss's call.
 It runs as the `snowd.service` user unit, enabled at boot but
 self-gating on `season_override`, and `set_season.sh`
 starts/stops it with the pack. If it dies, the board underneath
