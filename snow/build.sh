@@ -16,7 +16,12 @@ wayland-scanner private-code "$XML" wlr-layer-shell-protocol.c
 wayland-scanner private-code \
     /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml \
     xdg-shell-protocol.c
+# viewporter: the explicit buffer->surface scaling mechanism
+VP=/usr/share/wayland-protocols/stable/viewporter/viewporter.xml
+wayland-scanner client-header "$VP" viewporter-client-protocol.h
+wayland-scanner private-code "$VP" viewporter-protocol.c
 gcc -O2 -std=c11 -Wall -Wextra -o snowd snow.c \
     wlr-layer-shell-protocol.c xdg-shell-protocol.c \
+    viewporter-protocol.c \
     $(pkg-config --cflags --libs wayland-client cairo) -lm
 echo "built: $(ls -la snowd | awk '{print $5}') bytes"
