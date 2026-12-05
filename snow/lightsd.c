@@ -337,13 +337,14 @@ int main(void) {
 
     int drawn_phase = -1;
     while (1) {
-        /* wake at the next wall-clock second boundary */
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        int timeout = 1000 - (int)(ts.tv_nsec / 1000000);
-        if (timeout < 20)
-            timeout = 20;
-        if (wl_display_dispatch_timeout(display, timeout) < 0)
+        /* wake at the next wall-clock second boundary — this
+         * libwayland's dispatch_timeout takes an absolute
+         * timespec deadline, not milliseconds */
+        struct timespec deadline;
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_sec += 1;
+        deadline.tv_nsec = 0;
+        if (wl_display_dispatch_timeout(display, &deadline) < 0)
             break;
         if (!configured)
             continue;
