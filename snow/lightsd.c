@@ -431,6 +431,12 @@ int main(int argc, char **argv) {
                 b = &bufs[i];
                 break;
             }
+        if (getenv("LIGHTSD_DEBUG"))
+            fprintf(stderr, "tick: t=%ld phase=%d drawn=%d "
+                            "busy=[%d,%d] -> %s\n",
+                    (long)time(NULL), phase, drawn_phase,
+                    bufs[0].busy, bufs[1].busy,
+                    b ? "draw" : "SKIP");
         if (!b)
             continue; /* compositor behind: retry next tick */
         if (!b->wlbuf)
