@@ -322,9 +322,18 @@ longer builds anything for the lights. One protocol gotcha:
 sway CLOSES a layer surface created while its output is
 disabled (panel off) — lightsd treats `closed` as retry-in-2s,
 not death, so it is patient while the panel is off and appears
-on its own at wake. (snowd still exits on closed; it is
-created while the output is on and survives a disable, but the
-same hardening is owed there.) Two libwayland traps, both
+on its own at wake. **Output-cycle hardening (2026-12-05
+evening, both clients):** sway's behavior across a disable is
+not consistent — at the 3 PM wake it sent neither `closed`
+nor any presentation to the pre-existing surfaces, orphaning
+them: processes healthy, watchdogs re-arming dead surfaces
+forever, nothing on screen. Both clients now defend in three
+layers: `closed` triggers a teardown + recreate (snowd no
+longer exits on closed); a frame stall that survives one
+re-arm escalates to a full surface recreation; and a surface
+that never configures within 5 s is recreated too. Verified
+live with a 10 s output disable/enable cycle — both clients
+recovered on their own, same PIDs, no service restarts. Two libwayland traps, both
 Boss-caught on the first morning (2026-12-05): (1)
 `wl_display_dispatch_timeout`'s timespec is an absolute
 deadline in a clock domain that is NOT CLOCK_REALTIME — a
