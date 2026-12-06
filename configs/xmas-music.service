@@ -3,6 +3,7 @@ Description=Christmas pack background music (lofi loop on the panel)
 After=pipewire.service wireplumber.service
 
 [Service]
+ExecCondition=/bin/sh -c 'grep -q christmas /home/technick/board/season_override'
 ExecStart=/home/technick/board/music-loop.sh /home/technick/board/themes/christmas/tunes
 Restart=always
 RestartSec=3
