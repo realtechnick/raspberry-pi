@@ -3,7 +3,7 @@
 #
 #   set_perf.sh on      1920x1080@60 output. The compositor's
 #                       per-frame cost drops ~4x, so the snow
-#                       runs at the full 60 fps instead of 20.
+#                       runs at ~50-60 fps instead of 20.
 #                       The board itself (swaybg scaling the
 #                       4K board.png down) looks near-identical
 #                       from standing distance; text softens
