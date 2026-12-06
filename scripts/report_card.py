@@ -137,6 +137,39 @@ def assert_stream_volume(apath, env):
     print('stream volume assert: stream not found')
     return False
 
+
+def relevel_music(env):
+    """The report's volume assert rewrites WirePlumber's shared
+    Music-role restore slot to 1.0; put the background music's
+    own level back (~/board/music_volume, default 0.25) so it
+    doesn't resume at full blast. music-loop.sh also asserts
+    per track — this is the instant path."""
+    try:
+        with open(os.path.join(HOME, 'board', 'music_volume')) as fh:
+            vol = fh.read().strip() or '0.25'
+    except OSError:
+        vol = '0.25'
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        try:
+            out = subprocess.run(['pw-dump'], env=env,
+                                 capture_output=True, text=True,
+                                 timeout=3).stdout
+            for obj in json.loads(out):
+                props = (obj.get('info') or {}).get('props') or {}
+                if 'themes/christmas/tunes' in str(
+                        props.get('media.name', '')):
+                    subprocess.run(['wpctl', 'set-volume',
+                                    str(obj['id']), vol],
+                                   env=env, capture_output=True,
+                                   timeout=3)
+                    print('music re-leveled to %s (node %s)'
+                          % (vol, obj['id']))
+                    return
+        except Exception:
+            pass
+        time.sleep(0.2)
+
 def gate(spec_path, spec):
     """Return a list of problems; empty means the spec belongs to
     the delivery happening now and may be shown."""
@@ -286,6 +319,8 @@ def main():
         print('dismissed; board restores via boardd')
     finally:
         resume_background(token)
+        env2 = dict(os.environ); env2['XDG_RUNTIME_DIR'] = '/run/user/1000'
+        relevel_music(env2)
     return 0
 
 if __name__ == '__main__':
