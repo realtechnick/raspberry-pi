@@ -41,6 +41,76 @@ SANS_B = ["/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
           "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
 
 
+def _bg_music_state():
+    """(pids, soloist_playing): the christmas loop's pw-play pids,
+    and whether Soloist is actively playing right now."""
+    pids = []
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            with open('/proc/%s/cmdline' % pid, 'rb') as fh:
+                cmd = fh.read().replace(b'\0', b' ').decode('utf-8',
+                                                             'replace')
+        except OSError:
+            continue
+        if 'pw-play' in cmd and 'themes/christmas/tunes' in cmd:
+            pids.append(int(pid))
+    solo = False
+    try:
+        r = subprocess.run([os.path.join(HOME, 'soloist', 'soloist'),
+                            'ctl', 'now', '--json'],
+                           capture_output=True, text=True, timeout=4)
+        st = json.loads(r.stdout)
+        solo = bool(st.get('is_active')) and st.get('status') == 'playing'
+    except Exception:
+        solo = False
+    return pids, solo
+
+
+def pause_background():
+    """Freeze the christmas loop (SIGSTOP its pw-play) and pause
+    Soloist, so report / announcement audio owns the speakers.
+    Returns a token for resume_background(). Fail-open: any error
+    leaves the music exactly as it was. (Boss, 2026-12-06: the
+    midday report played inaudibly UNDER the christmas loop.)"""
+    import signal
+    try:
+        pids, solo = _bg_music_state()
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGSTOP)
+            except OSError:
+                pass
+        if solo:
+            subprocess.run([os.path.join(HOME, 'soloist', 'soloist'),
+                            'ctl', 'pause'],
+                           capture_output=True, timeout=4)
+        if pids or solo:
+            print('background paused (loop pids %s, soloist %s)'
+                  % (pids, solo))
+        return (pids, solo)
+    except Exception:
+        return ([], False)
+
+
+def resume_background(token):
+    import signal
+    pids, solo = token or ([], False)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGCONT)
+        except OSError:
+            pass
+    if solo:
+        try:
+            subprocess.run([os.path.join(HOME, 'soloist', 'soloist'),
+                            'ctl', 'play'],
+                           capture_output=True, timeout=4)
+        except Exception:
+            pass
+
+
 def sway_env():
     env = dict(os.environ)
     for d in XDG_DIRS:
@@ -237,7 +307,10 @@ def show(path, env):
     swaymsg("workspace", "4", env=env)
     subprocess.run(["pkill", "-x", "swaybg"], capture_output=True)
     time.sleep(0.5)
+    token = pause_background()
     play_chime()
+    time.sleep(1.2)
+    resume_background(token)
     swaymsg("exec", f"swaybg -o '*' -i {path} -m fill", env=env)
 
 
@@ -246,7 +319,10 @@ def show_alert(env):
     swaymsg("workspace", "4", env=env)
     subprocess.run(["pkill", "-x", "swaybg"], capture_output=True)
     time.sleep(0.3)
+    token = pause_background()
     play_chime()
+    time.sleep(1.2)
+    resume_background(token)
     swaymsg("exec", PULSE, env=env)
 
 
