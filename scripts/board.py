@@ -510,6 +510,20 @@ def conditions_art(img, over, cx, cy, kind, night, windy=False):
     DROP = (126, 168, 208)
     FLAKE = (245, 248, 250)
     BOLT = (246, 208, 84)
+    if sum(PANEL_DEEP) / 3 > 150:
+        # Light panel: the pale set above is authored for the
+        # dark board and vanishes on cream (cloud lands within
+        # a few points of the panel color itself). Deepen every
+        # glyph color to carry on a light ground. (Boss,
+        # 2026-12-06: weather glyphs barely visible by day.)
+        SUN = (224, 150, 40)
+        SUN_IN = (248, 190, 80)
+        MOON = (140, 138, 118)
+        CLOUD = (130, 142, 155)
+        CLOUD_D = (103, 116, 131)
+        DROP = (70, 120, 180)
+        FLAKE = (110, 140, 175)
+        BOLT = (228, 158, 28)
     tile = Image.new("RGBA", (480, 260), (0, 0, 0, 0))
     t = ImageDraw.Draw(tile)
     X, Y = 240, 104
