@@ -729,6 +729,13 @@ whenever the Pi is booted; there is nothing to start by hand.
   after a report — the Music-role restore slot is shared, so
   the report's 1.0 assert would otherwise leave the music at
   full volume (it did, once, before this fix).
+- Spotify takes the speakers too (Boss, 2026-12-06): boardd's
+  music gate watches the same Soloist poll as the now-playing
+  tile and freezes the season loop while a track is actively
+  playing, releasing it when playback stops or pauses. It owns
+  only its own freezes (flag file `~/board/loop_frozen_by_boardd`)
+  and re-asserts every poll; boardd startup always starts from
+  a released loop.
 
 ### 6.3 Overrides (all in `~/board/`)
 | File | Contents | Effect |
