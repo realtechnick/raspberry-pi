@@ -45,12 +45,16 @@ def _bg_music_state():
     return pids, solo
 
 
-def pause_background():
+def pause_background(deadman_secs=240):
     """Freeze the christmas loop (SIGSTOP its pw-play) and pause
     Soloist, so report / announcement audio owns the speakers.
     Returns a token for resume_background(). Fail-open: any error
     leaves the music exactly as it was. (Boss, 2026-12-06: the
-    midday report played inaudibly UNDER the christmas loop.)"""
+    midday report played inaudibly UNDER the christmas loop.)
+    A systemd dead-man's switch unfreezes the loop after
+    deadman_secs no matter what happens to this process -- the
+    first live test's launcher was killed mid-report and left
+    the music frozen, so the resume must not depend on us."""
     import signal
     try:
         pids, solo = _bg_music_state()
@@ -59,6 +63,16 @@ def pause_background():
                 os.kill(pid, signal.SIGSTOP)
             except OSError:
                 pass
+        if pids:
+            env3 = dict(os.environ)
+            env3.setdefault('XDG_RUNTIME_DIR', '/run/user/1000')
+            env3.setdefault('DBUS_SESSION_BUS_ADDRESS',
+                            'unix:path=/run/user/1000/bus')
+            subprocess.run(['systemd-run', '--user', '--collect',
+                            '--on-active=%ds' % deadman_secs,
+                            'pkill', '-CONT', '-f',
+                            'themes/christmas/tunes'],
+                           env=env3, capture_output=True, timeout=6)
         if solo:
             subprocess.run([os.path.join(HOME, 'soloist', 'soloist'),
                             'ctl', 'pause'],
@@ -251,7 +265,7 @@ def main():
     w, h = output_size(env)
     path = render(spec, w, h)
     print('card rendered', w, h, os.path.getsize(path))
-    token = pause_background()
+    token = pause_background(300)
     try:
         swaymsg('workspace', '4', env=env)
         subprocess.run(['pkill', '-x', 'swaybg'], capture_output=True); time.sleep(0.5)
