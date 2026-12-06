@@ -2176,17 +2176,14 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     centered(W / 2, H - 76, vt, fw, SOFT)
     img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
     img = night_tint(img, theme)
-    if xmas:
-        # The string lights are NOT drawn here any more: lightsd
-        # (a layer-shell overlay client, snow/lightsd.c) owns the
-        # strands and animates them live. The render only records
-        # the resolved theme, which lightsd reads to pre-tint its
-        # bulb colors the same way the board is tinted.
-        try:
-            with open(THEME_NOW, "w") as f:
-                f.write(theme)
-        except Exception:
-            pass
+    # theme_now is the board's theme contract, written on EVERY
+    # render: lightsd reads it in season, portraitd reads it all
+    # year (both pre-tint their colors the way this render does).
+    try:
+        with open(THEME_NOW, "w") as f:
+            f.write(theme)
+    except Exception:
+        pass
     img.save(OUT)
     return OUT
 
