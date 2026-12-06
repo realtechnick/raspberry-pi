@@ -378,7 +378,7 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {
     .closed = layer_closed,
 };
 
-static int out_w = 3840, out_h = 2160;
+static int surf_w = 3840, surf_h = 2160;
 
 /* Performance mode (~/board/perf_mode, written by
  * set_perf.sh): "1080p" halves every output-space size;
@@ -408,7 +408,7 @@ static void create_surface(void) {
      * mechanism: it fixes the surface's logical size at
      * 3840x2160 and the compositor scales the buffer into it. */
     viewport = wp_viewporter_get_viewport(viewporter, surface);
-    wp_viewport_set_destination(viewport, out_w, out_h);
+    wp_viewport_set_destination(viewport, surf_w, surf_h);
     layer_surface = zwlr_layer_shell_v1_get_layer_surface(
         layer_shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
         "snow");
@@ -429,7 +429,7 @@ static void create_surface(void) {
      * landed at buffer size — the surface never actually scaled
      * (Boss's report, 2026-12-04: snow in the top-left quadrant
      * only). Scaling is the viewport's job (above). */
-    zwlr_layer_surface_v1_set_size(layer_surface, out_w, out_h);
+    zwlr_layer_surface_v1_set_size(layer_surface, surf_w, surf_h);
     wl_surface_commit(surface);
     surface_created_wall = wall_now_ms();
 }
@@ -481,8 +481,8 @@ int main(void) {
             return 0;
     }
     if (perf_on()) {
-        out_w = 1920;
-        out_h = 1080;
+        surf_w = 1920;
+        surf_h = 1080;
     }
     srand((unsigned)(time(NULL) ^ getpid()));
     for (int i = 0; i < NFLAKES; i++)
