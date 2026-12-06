@@ -2003,11 +2003,17 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         for i, (t, _t2, _n2, _p2) in enumerate(day_schedule()):
             if not t:
                 continue
+            try:
+                hh, mm = t.replace(" AM", "").replace(" PM", "").split(":")
+                mins = (int(hh) % 12) * 60 + int(mm) \
+                    + (720 if t.endswith("PM") else 0)
+            except ValueError:
+                # an unparseable time (e.g. the literal "ANYTIME" in
+                # the time field) is an untimed row: it never lights
+                # and must never kill the render (2026-12-06 freeze)
+                continue
             if first_timed < 0:
                 first_timed = i
-            hh, mm = t.replace(" AM", "").replace(" PM", "").split(":")
-            mins = (int(hh) % 12) * 60 + int(mm) \
-                + (720 if t.endswith("PM") else 0)
             if now_min >= mins:
                 hl = i
         if hl < 0:
