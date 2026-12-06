@@ -17,9 +17,17 @@ def main():
             out = subprocess.run(['pw-dump'], env=env,
                                  capture_output=True, text=True,
                                  timeout=3).stdout
+            excl = match.startswith('!')
             for obj in json.loads(out):
                 props = (obj.get('info') or {}).get('props') or {}
-                if match in str(props.get('media.name', '')):
+                mname = str(props.get('media.name', ''))
+                if excl:
+                    hit = (mname and match[1:] not in mname
+                           and 'pw-play' in str(
+                               props.get('application.name', '')))
+                else:
+                    hit = match in mname
+                if hit:
                     subprocess.run(['wpctl', 'set-volume',
                                     str(obj['id']), vol],
                                    env=env, capture_output=True,
