@@ -83,6 +83,32 @@
 #define SH 667
 #define POS_L 184
 #define POS_T 1060
+/* perf mode: surface size and board-space position halve;
+ * drawing stays in 600x667 print space under a cairo scale
+ * (see draw_current), so the blink/glint geometry is
+ * authored once */
+static int buf_w = SW, buf_h = SH;
+static int pos_l = POS_L, pos_t = POS_T;
+static double draw_scale = 1.0;
+
+/* Performance mode (~/board/perf_mode, written by
+ * set_perf.sh): "1080p" halves every output-space size;
+ * absent/other = the full 4K board. Read once at startup --
+ * set_perf.sh restarts the overlay services after flipping
+ * the file, so the mode is a file contract like theme_now. */
+static int perf_on(void) {
+    char path[256], buf[64] = "";
+    snprintf(path, sizeof(path), "%s/board/perf_mode",
+             getenv("HOME"));
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fgets(buf, sizeof(buf), f) == NULL)
+            buf[0] = 0;
+        fclose(f);
+    }
+    return strncmp(buf, "1080p", 5) == 0;
+}
+
 #define NBUF 2
 #define FRAME_MS 83 /* 12 fps, the preview's cadence */
 
@@ -425,7 +451,10 @@ static void draw_current(struct buffer *b) {
                                   : 0.0;
     else if (anim == 2)
         glint_t = anim_frame / 10.0;
+    cairo_save(b->cr);
+    cairo_scale(b->cr, draw_scale, draw_scale);
     draw_frame_cr(b->cr, blink_f, glint_t);
+    cairo_restore(b->cr);
     cairo_surface_flush(b->cs);
 }
 
@@ -443,7 +472,7 @@ static void draw_and_commit(void) {
     draw_current(b);
     b->busy = true;
     wl_surface_attach(surface, b->wlbuf, 0, 0);
-    wl_surface_damage_buffer(surface, 0, 0, SW, SH);
+    wl_surface_damage_buffer(surface, 0, 0, buf_w, buf_h);
     struct wl_callback *cb = wl_surface_frame(surface);
     wl_callback_add_listener(cb, &frame_listener,
                              (void *)(intptr_t)cur_gen);
@@ -567,8 +596,8 @@ static const struct wl_buffer_listener buffer_listener = {
 };
 
 static void buffer_init(struct buffer *b) {
-    int stride = SW * 4;
-    int size = stride * SH;
+    int stride = buf_w * 4;
+    int size = stride * buf_h;
     char name[64];
     snprintf(name, sizeof(name), "/portraitd-%d-%d", getpid(),
              b_seq++);
@@ -586,14 +615,14 @@ static void buffer_init(struct buffer *b) {
         exit(1);
     }
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
-    b->wlbuf = wl_shm_pool_create_buffer(pool, 0, SW, SH, stride,
+    b->wlbuf = wl_shm_pool_create_buffer(pool, 0, buf_w, buf_h, stride,
                                          WL_SHM_FORMAT_ARGB8888);
     wl_buffer_add_listener(b->wlbuf, &buffer_listener, b);
     wl_shm_pool_destroy(pool);
     close(fd);
     b->px = px;
     b->cs = cairo_image_surface_create_for_data(
-        px, CAIRO_FORMAT_ARGB32, SW, SH, stride);
+        px, CAIRO_FORMAT_ARGB32, buf_w, buf_h, stride);
     b->cr = cairo_create(b->cs);
 }
 
@@ -697,9 +726,9 @@ static void create_surface(void) {
     zwlr_layer_surface_v1_set_keyboard_interactivity(
         layer_surface,
         ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-    zwlr_layer_surface_v1_set_size(layer_surface, SW, SH);
-    zwlr_layer_surface_v1_set_margin(layer_surface, POS_T, 0, 0,
-                                       POS_L);
+    zwlr_layer_surface_v1_set_size(layer_surface, buf_w, buf_h);
+    zwlr_layer_surface_v1_set_margin(layer_surface, pos_t, 0, 0,
+                                       pos_l);
     wl_surface_commit(surface);
     wl_display_flush(display);
     surface_created_wall = wall_now_ms();
@@ -745,6 +774,14 @@ int main(int argc, char **argv) {
             fprintf(stderr, "portraitd dump: %s\n", out);
         }
         return 0;
+    }
+
+    if (perf_on()) {
+        draw_scale = 0.5;
+        buf_w = SW / 2;
+        buf_h = (SH + 1) / 2;
+        pos_l = POS_L / 2;
+        pos_t = POS_T / 2;
     }
 
     /* initial assets: prep if missing, then load */
