@@ -164,9 +164,15 @@ def do_swap(path=BOARD_PNG, settle=0.8):
 def full_cycle():
     if pulse_running():
         return
-    subprocess.run([sys.executable, BOARD] + theme_arg()
-                   + recipe_arg() + page_arg(),
-                   capture_output=True, timeout=90)
+    r = subprocess.run([sys.executable, BOARD] + theme_arg()
+                       + recipe_arg() + page_arg(),
+                       capture_output=True, timeout=90)
+    if r.returncode != 0:
+        # a failed render used to be invisible: the board just
+        # froze on the last good frame (2026-12-06). Log it.
+        err = r.stderr.decode(errors="replace").strip().splitlines()
+        log("render FAILED rc=%d: %s" % (r.returncode,
+            err[-1] if err else "no stderr"))
     do_swap()
 
 
