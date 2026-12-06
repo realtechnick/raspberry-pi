@@ -722,6 +722,13 @@ whenever the Pi is booted; there is nothing to start by hand.
   a Soloist-era leftover) over pw-play's request, which buried
   the 2026-12-06 midday report under a carol at full "success".
   The HDMI sink itself stands at 1.00 (Boss, 2026-12-06).
+  The background music has its OWN level, separate from the
+  sink: `~/board/music_volume` (0.25 since 2026-12-06, Boss's
+  word). music-loop.sh asserts it on every track via
+  `~/announce/stream_vol.py`, and report_card.py re-asserts it
+  after a report — the Music-role restore slot is shared, so
+  the report's 1.0 assert would otherwise leave the music at
+  full volume (it did, once, before this fix).
 
 ### 6.3 Overrides (all in `~/board/`)
 | File | Contents | Effect |
