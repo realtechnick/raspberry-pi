@@ -18,10 +18,110 @@ import glob, json, os, subprocess, sys, time
 HOME = os.path.expanduser('~')
 CARD = os.path.join(HOME, 'announce', 'report-card.png')
 CHIME = os.path.join(HOME, 'announce', 'chime.wav')
+def _bg_music_state():
+    """(pids, soloist_playing): the christmas loop's pw-play pids,
+    and whether Soloist is actively playing right now."""
+    pids = []
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            with open('/proc/%s/cmdline' % pid, 'rb') as fh:
+                cmd = fh.read().replace(b'\0', b' ').decode('utf-8',
+                                                             'replace')
+        except OSError:
+            continue
+        if 'pw-play' in cmd and 'themes/christmas/tunes' in cmd:
+            pids.append(int(pid))
+    solo = False
+    try:
+        r = subprocess.run([os.path.join(HOME, 'soloist', 'soloist'),
+                            'ctl', 'now', '--json'],
+                           capture_output=True, text=True, timeout=4)
+        st = json.loads(r.stdout)
+        solo = bool(st.get('is_active')) and st.get('status') == 'playing'
+    except Exception:
+        solo = False
+    return pids, solo
+
+
+def pause_background():
+    """Freeze the christmas loop (SIGSTOP its pw-play) and pause
+    Soloist, so report / announcement audio owns the speakers.
+    Returns a token for resume_background(). Fail-open: any error
+    leaves the music exactly as it was. (Boss, 2026-12-06: the
+    midday report played inaudibly UNDER the christmas loop.)"""
+    import signal
+    try:
+        pids, solo = _bg_music_state()
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGSTOP)
+            except OSError:
+                pass
+        if solo:
+            subprocess.run([os.path.join(HOME, 'soloist', 'soloist'),
+                            'ctl', 'pause'],
+                           capture_output=True, timeout=4)
+        if pids or solo:
+            print('background paused (loop pids %s, soloist %s)'
+                  % (pids, solo))
+        return (pids, solo)
+    except Exception:
+        return ([], False)
+
+
+def resume_background(token):
+    import signal
+    pids, solo = token or ([], False)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGCONT)
+        except OSError:
+            pass
+    if solo:
+        try:
+            subprocess.run([os.path.join(HOME, 'soloist', 'soloist'),
+                            'ctl', 'play'],
+                           capture_output=True, timeout=4)
+        except Exception:
+            pass
+
 GOLD = (201,168,106); CREAM = (242,239,230); DIM = (200,196,180); FAINT = (125,120,105); BG = (16,18,16)
 SERIF_B = '/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf'
 SANS = '/home/technick/.local/share/fonts/LiberationSans-Regular.ttf'
 SANS_B = '/home/technick/.local/share/fonts/LiberationSans-Bold.ttf'
+
+
+def assert_stream_volume(apath, env):
+    """pw-play asks for full volume, but WirePlumber restores a
+    saved Music-role stream volume (0.125 here, a Soloist-era
+    leftover) over the top of it -- which buried the 2026-12-06
+    midday report under the christmas loop even though pw-play
+    ran clean for the full two minutes. Find our stream in
+    pw-dump by media.name and set it to 1.0 explicitly."""
+    base = os.path.basename(apath)
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        try:
+            out = subprocess.run(['pw-dump'], env=env,
+                                 capture_output=True, text=True,
+                                 timeout=3).stdout
+            for obj in json.loads(out):
+                props = (obj.get('info') or {}).get('props') or {}
+                if base in str(props.get('media.name', '')):
+                    subprocess.run(['wpctl', 'set-volume',
+                                    str(obj['id']), '1.0'],
+                                   env=env, capture_output=True,
+                                   timeout=3)
+                    print('stream volume asserted 1.0 (node %s)'
+                          % obj['id'])
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.2)
+    print('stream volume assert: stream not found')
+    return False
 
 def gate(spec_path, spec):
     """Return a list of problems; empty means the spec belongs to
@@ -151,21 +251,27 @@ def main():
     w, h = output_size(env)
     path = render(spec, w, h)
     print('card rendered', w, h, os.path.getsize(path))
-    swaymsg('workspace', '4', env=env)
-    subprocess.run(['pkill', '-x', 'swaybg'], capture_output=True); time.sleep(0.5)
-    subprocess.Popen(['aplay', '-q', '-D', 'default:CARD=vc4hdmi0', CHIME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    swaymsg('exec', "swaybg -o '*' -i %s -m fill" % path, env=env)
-    time.sleep(1.5)
-    audio = spec.get('audio')
-    if audio:
-        apath = audio if os.path.isabs(audio) else os.path.join(HOME, 'announce', audio)
-        env2 = dict(os.environ); env2['XDG_RUNTIME_DIR'] = '/run/user/1000'
-        r = subprocess.run(['pw-play', apath], env=env2, capture_output=True, text=True)
-        print('audio played rc=%d' % r.returncode)
-        time.sleep(2)
-    subprocess.run(['pkill', '-x', 'swaybg'], capture_output=True)
-    swaymsg('reload', env=env)
-    print('dismissed; board restores via boardd')
+    token = pause_background()
+    try:
+        swaymsg('workspace', '4', env=env)
+        subprocess.run(['pkill', '-x', 'swaybg'], capture_output=True); time.sleep(0.5)
+        subprocess.Popen(['aplay', '-q', '-D', 'default:CARD=vc4hdmi0', CHIME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        swaymsg('exec', "swaybg -o '*' -i %s -m fill" % path, env=env)
+        time.sleep(1.5)
+        audio = spec.get('audio')
+        if audio:
+            apath = audio if os.path.isabs(audio) else os.path.join(HOME, 'announce', audio)
+            env2 = dict(os.environ); env2['XDG_RUNTIME_DIR'] = '/run/user/1000'
+            proc = subprocess.Popen(['pw-play', apath], env=env2)
+            assert_stream_volume(apath, env2)
+            rc = proc.wait()
+            print('audio played rc=%d' % rc)
+            time.sleep(2)
+        subprocess.run(['pkill', '-x', 'swaybg'], capture_output=True)
+        swaymsg('reload', env=env)
+        print('dismissed; board restores via boardd')
+    finally:
+        resume_background(token)
     return 0
 
 if __name__ == '__main__':
