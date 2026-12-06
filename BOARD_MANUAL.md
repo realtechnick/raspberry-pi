@@ -222,6 +222,30 @@ for lightsd). Diagnostic: `~/snow/portraitd --dump DIR` renders
 static/blink/glint frames from the live assets with no Wayland.
 Log: `~/board/portraitd.log`; prep log: `~/board/portraitd-prep.log`.
 
+### 2.1c Performance mode (added 2026-12-06)
+
+`~/board/set_perf.sh on|off|status` toggles the whole board between the full
+3840x2160@60 output and a 1920x1080@60 performance mode. Why it exists: sway
+re-composites the full output for every overlay frame, so at 4K the snow's
+frame-callback cycle costs ~50 ms and quantizes to 20 fps (measured; at
+1080p the same client runs ~50-60 fps — the ceiling is the 4K composition,
+not any client). The board itself reads near-identical at 1080p from
+standing distance (Boss's verdict); text softens up close.
+
+State is a file contract, like the season: `~/board/perf_mode` containing
+`1080p` (absent = 4K). All three overlay clients read it once at startup
+(set_perf.sh restarts them after flipping it) and halve everything
+output-space: snowd's viewporter destination and surface size (its buffer
+stays 1920x1080 — upscaled 2x at 4K, 1:1 in perf, so flake size relative
+to the screen is constant), lightsd's strip buffer (1920x140, drawing done
+in 3840x280 space under a cairo scale), portraitd's surface (300x334) and
+its board-space margin (92, 530), drawing in 600x667 print space under a
+cairo scale so the blink/glint geometry is authored once. board.png and
+boardd are untouched — swaybg scales the 4K render to the output either
+way. set_perf.sh also rewrites the mode line in `~/kiosk/sway.conf` in the
+same pass, so a reboot lands in the toggled mode (the repo copy of
+sway-kiosk.conf holds the 4K default; the Pi's mode line is state).
+
 ### 2.2 Recipe mode (dinner page)
 
 During the dinner window the middle and right columns merge into one
