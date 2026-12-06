@@ -27,4 +27,7 @@ gcc -O2 -std=c11 -Wall -Wextra -o snowd snow.c \
 gcc -O2 -std=c11 -Wall -Wextra -o lightsd lightsd.c \
     wlr-layer-shell-protocol.c xdg-shell-protocol.c \
     $(pkg-config --cflags --libs wayland-client cairo) -lm
-echo "built: snowd $(ls -la snowd | awk '{print $5}') bytes, lightsd $(ls -la lightsd | awk '{print $5}') bytes"
+gcc -O2 -std=c11 -Wall -Wextra -o portraitd portraitd.c \
+    wlr-layer-shell-protocol.c xdg-shell-protocol.c \
+    $(pkg-config --cflags --libs wayland-client cairo) -lm
+echo "built: snowd $(ls -la snowd | awk '{print $5}') bytes, lightsd $(ls -la lightsd | awk '{print $5}') bytes, portraitd $(ls -la portraitd | awk '{print $5}') bytes"
