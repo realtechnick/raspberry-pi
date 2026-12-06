@@ -3,8 +3,10 @@ Description=Living portrait overlay (Secundo avatar card)
 After=graphical-session.target
 
 [Service]
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 90); do [ -S /run/user/1000/wayland-1 ] && exit 0; sleep 1; done; exit 1'
 ExecStart=/home/technick/snow/portraitd
 Restart=on-failure
+RestartSec=3
 Environment=WAYLAND_DISPLAY=wayland-1
 StandardError=file:/home/technick/board/portraitd.log
 
