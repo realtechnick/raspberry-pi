@@ -709,6 +709,19 @@ whenever the Pi is booted; there is nothing to start by hand.
   that is the full 3840×2160. (If sway is somehow down it starts the
   legacy headless GUI as a fallback; on a healthy system the kiosk
   session is simply there.)
+- Audio etiquette (2026-12-06): report cards (`report_card.py`,
+  the Report Desk pipeline) and announcements own the speakers.
+  Before their audio, both pause the background music — the
+  christmas loop's pw-play is frozen with SIGSTOP (resumes
+  mid-track) and Soloist is paused if it is playing — and resume
+  it afterwards. A systemd dead-man timer unfreezes the loop
+  after 5 minutes (30s for announcements) even if the player
+  process dies, so a killed run can never strand silent music.
+  Report playback also asserts its own stream volume to 1.0 via
+  wpctl: WirePlumber restores a saved Music-role volume (0.125,
+  a Soloist-era leftover) over pw-play's request, which buried
+  the 2026-12-06 midday report under a carol at full "success".
+  The HDMI sink itself stands at 1.00 (Boss, 2026-12-06).
 
 ### 6.3 Overrides (all in `~/board/`)
 | File | Contents | Effect |
