@@ -195,8 +195,81 @@ def np_state():
         return False
 
 
+LOOP_FLAG = os.path.join(HOME, "board", "loop_frozen_by_boardd")
+
+
+def _tunes_pid():
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as fh:
+                cmd = fh.read().replace(b"\0", b" ").decode(
+                    "utf-8", "replace")
+        except OSError:
+            continue
+        if "pw-play" in cmd and "/board/themes/" in cmd:
+            return int(pid)
+    return None
+
+
+def _proc_state(pid):
+    try:
+        with open("/proc/%s/stat" % pid) as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return None
+
+
+def music_gate(st):
+    """Board music yields to Spotify (Boss, 2026-12-06): while
+    Soloist is actively playing, freeze the season loop's pw-play
+    (SIGSTOP); release it when playback stops or pauses. Called
+    with np_state()'s value on every poll: dict = loaded,
+    None = stopped, False = unknown (a failed read changes
+    nothing, per np_state's contract). Only ever releases a
+    freeze it owns (LOOP_FLAG), so report_card's announcement
+    freezes are never undone early; re-asserts every poll, so
+    an outside SIGCONT heals within one cycle."""
+    import signal
+    if st is False:
+        return
+    playing = isinstance(st, dict) and bool(st.get("playing"))
+    pid = _tunes_pid()
+    if pid is None:
+        return
+    state = _proc_state(pid)
+    if playing and state != "T":
+        try:
+            os.kill(pid, signal.SIGSTOP)
+            with open(LOOP_FLAG, "w") as fh:
+                fh.write(str(pid))
+            log("music gate: loop frozen for spotify")
+        except OSError:
+            pass
+    elif not playing and state == "T" and os.path.exists(LOOP_FLAG):
+        try:
+            os.kill(pid, signal.SIGCONT)
+            os.unlink(LOOP_FLAG)
+            log("music gate: loop released")
+        except OSError:
+            pass
+
+
 def main():
     log("boardd start (music mode)")
+    if os.path.exists(LOOP_FLAG):
+        pid = _tunes_pid()
+        if pid is not None and _proc_state(pid) == "T":
+            import signal
+            try:
+                os.kill(pid, signal.SIGCONT)
+            except OSError:
+                pass
+        try:
+            os.unlink(LOOP_FLAG)
+        except OSError:
+            pass
     next_full = 0.0
     music = False
     last_uri = None
@@ -210,6 +283,7 @@ def main():
                 next_full = (int(time.time()) // 30 + 1) * 30
                 last_tile = time.time()
                 st = np_state() if not page_arg() else None
+                music_gate(st)
                 if isinstance(st, dict):
                     music = True
                     last_uri = st.get("uri")
@@ -220,8 +294,10 @@ def main():
                 continue
             if page_arg():
                 music = False
+                music_gate(np_state())
             else:
                 st = np_state()
+                music_gate(st)
                 if isinstance(st, dict):
                     changed = (st.get("uri") != last_uri
                                or st.get("playing") != last_playing)
