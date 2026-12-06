@@ -176,6 +176,52 @@ this build (v1.4.0.31, built 2026-12-01) needs a refresh by
 soloist-builds.spotifycdn.com into `~/soloist/` and restart the
 user service (no sudo; the API key persists).
 
+### 2.1b Living portrait (portraitd overlay, added 2026-12-05)
+
+The portrait print is alive. `portraitd` (`snow/portraitd.c`, user
+service `portraitd.service`, enabled at boot, NOT season-gated) is a
+layer-shell overlay client holding a 600x667 surface over the photo
+print at board coords (184, 1060) — the print's exact position,
+verified against a production render's border box. It draws the
+current print and animates two things over it, the recipe Boss
+approved in the 2026-12-05 previews (v3):
+
+- **Blink** every ~2.8-5.5 s: a lid line sweeps down over each bead
+  eye (profile 0.35/0.7/1.0/0.7/0.35 at 12 fps), the covered part of
+  the bead replaced by an eye-less patch through the bead's alpha
+  mask, with a soft seam arc at full close. (An earlier
+  squash-the-bead version read as slits flashing; a breathing swell
+  read as a zoom pulse. Both cut — do not re-add.)
+- **Glint** every ~12-20 s: a soft band sweeps the lenses, clipped
+  to lens ellipses inboard of the rims (spill outside the lenses
+  measured zero), peak alpha ~0.37.
+
+Between events it commits nothing and sleeps; if it dies, board.png's
+static print underneath shows — the failure mode is a portrait that
+stopped blinking.
+
+**Etiquette** (checked 1 s): portraitd destroys its surface whenever
+the panel is not showing the portrait — `page_override` present
+(inventory page), a foreign swaybg running (announcement/report
+card: any swaybg whose `-i` image is outside `~/board/`), or Soloist
+reporting an active playing/paused track (2 s cadence; the
+now-playing tile owns the panel then).
+
+**Assets** are built by `scripts/portrait_prep.py` into
+`~/board/portrait_assets/` (base PNG per theme — cairo cannot read
+the WebP prints — plus per-eye clean patches, bead masks, and
+`eyes_<theme>.json` with bead centers and lens ellipses). Bead
+detection uses the scan window/threshold measured on the real
+prints; a wider window lets hair outscore the beads. portraitd
+re-runs prep and reloads when the current theme's print changes
+(Wardrobe swaps), follows theme via `theme_now`, and re-tints on
+`tint_override` changes. Tint is applied to the loaded pixels at
+load time with board.py's factors. `theme_now` itself is written by
+**every** board render since this deploy (previously christmas-only,
+for lightsd). Diagnostic: `~/snow/portraitd --dump DIR` renders
+static/blink/glint frames from the live assets with no Wayland.
+Log: `~/board/portraitd.log`; prep log: `~/board/portraitd-prep.log`.
+
 ### 2.2 Recipe mode (dinner page)
 
 During the dinner window the middle and right columns merge into one
