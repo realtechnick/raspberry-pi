@@ -723,8 +723,8 @@ whenever the Pi is booted; there is nothing to start by hand.
   the 2026-12-06 midday report under a carol at full "success".
   The HDMI sink itself stands at 1.00 (Boss, 2026-12-06).
   The background music has its OWN level, separate from the
-  sink: `~/board/music_volume` (0.25 since 2026-12-06, Boss's
-  word). music-loop.sh asserts it on every track via
+  sink: `~/board/music_volume` (0.32 as of 2026-12-06 evening,
+  Boss's word). music-loop.sh asserts it on every track via
   `~/announce/stream_vol.py`, and report_card.py re-asserts it
   after a report — the Music-role restore slot is shared, so
   the report's 1.0 assert would otherwise leave the music at
@@ -736,6 +736,16 @@ whenever the Pi is booted; there is nothing to start by hand.
   only its own freezes (flag file `~/board/loop_frozen_by_boardd`)
   and re-asserts every poll; boardd startup always starts from
   a released loop.
+- The HDMI sink SUSPENDS when idle (WirePlumber default), and
+  its wake-up eats the first 1–2 seconds of whatever plays
+  next — reports lost their first words to it (Boss,
+  2026-12-06). Playback paths burn a short silence first so
+  the wake eats that instead: report_card.py plays
+  `~/announce/preroll2.wav` (2.0s) before the report audio,
+  play_song.sh plays `~/announce/preroll1.wav` (1.2s) before
+  the song. Both files are plain generated silence
+  (48kHz/16-bit/mono WAV) — regenerate with python's wave
+  module if ever lost.
 
 ### 6.3 Overrides (all in `~/board/`)
 | File | Contents | Effect |
