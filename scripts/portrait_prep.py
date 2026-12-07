@@ -26,7 +26,7 @@ import json
 import os
 import sys
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 HOME = os.path.expanduser("~")
 BOARD = os.path.join(HOME, "board")
@@ -118,7 +118,16 @@ def build(theme):
         print("portrait_prep: %s: bead spacing implausible %s"
               % (theme, beads), file=sys.stderr)
         return False
-    img.save(os.path.join(OUT, "base_%s.png" % theme))
+    # the base portrait carries rounded corners (Boss, 2026-12-07)
+    # as alpha, matching board.py's print mask (radius 40):
+    # portraitd's surface shows the board's cream backing through
+    # the cut corners, so the living portrait rounds identically
+    base = img.convert("RGBA")
+    rad_mask = Image.new("L", (img.width, img.height), 0)
+    ImageDraw.Draw(rad_mask).rounded_rectangle(
+        [0, 0, img.width - 1, img.height - 1], radius=40, fill=255)
+    base.putalpha(rad_mask)
+    base.save(os.path.join(OUT, "base_%s.png" % theme))
     lenses = []
     for i, (cx, cy) in enumerate(beads):
         clean, mask = eye_assets(img, cx, cy)
