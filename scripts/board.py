@@ -2137,7 +2137,11 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         garland(RX, ry, RW, seed=8)
         bubbles(RX, ry, [(RW - 90, dh - 80, 24), (66, 84, 18)])
         text(RX + 56, ry + 40, "TONIGHT'S DINNER", font(48, display=True), (238, 243, 228))
-        text(RX + 56, ry + 104, day_dinner()["dish"], font(98, display=True), CREAM)
+        # the dish title shrinks to fit the box (Boss, 2026-12-06):
+        # at a fixed 98px a long title ran off the panel edge
+        _dish = day_dinner()["dish"]
+        text(RX + 56, ry + 104, _dish,
+             fit(_dish, 98, RW - 112, display=True, min_size=28), CREAM)
         menu = day_dinner()["menu"]
         my = ry + 226
         for _mi, mitem in enumerate(menu):
@@ -2146,7 +2150,8 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                        CRIMSON if _mi % 2 == 0 else GOLDX)
             else:
                 leaf(RX + 62, my + 32, 40, CREAM)
-            text(RX + 124, my, mitem, font(58, rounded=True), (240, 244, 232))
+            text(RX + 124, my, mitem,
+                 fit(mitem, 58, RW - 180, rounded=True), (240, 244, 232))
             my += 80
         d.line([RX + 56, ry + 506, RX + RW - 56, ry + 506],
                fill=lerp(SAGE_B, CREAM, 0.35), width=3)
