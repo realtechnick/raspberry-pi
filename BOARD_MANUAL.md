@@ -739,13 +739,22 @@ whenever the Pi is booted; there is nothing to start by hand.
 - The HDMI sink SUSPENDS when idle (WirePlumber default), and
   its wake-up eats the first 1–2 seconds of whatever plays
   next — reports lost their first words to it (Boss,
-  2026-12-06). Playback paths burn a short silence first so
-  the wake eats that instead: report_card.py plays
+  2026-12-06). Two layers of fix, both live: (1) the sink no
+  longer suspends at all —
+  `~/.config/wireplumber/wireplumber.conf.d/51-hdmi-no-suspend.conf`
+  sets `session.suspend-timeout-seconds = 0` for the HDMI node,
+  so it stands open and ready (verify: pw-dump state stays
+  "idle", never "suspended"); (2) playback paths still burn a
+  short silence first as insurance: report_card.py plays
   `~/announce/preroll2.wav` (2.0s) before the report audio,
   play_song.sh plays `~/announce/preroll1.wav` (1.2s) before
-  the song. Both files are plain generated silence
-  (48kHz/16-bit/mono WAV) — regenerate with python's wave
-  module if ever lost.
+  the song (plain generated silence, 48kHz/16-bit/mono —
+  regenerate with python's wave module if ever lost).
+  CONSEQUENCE of the held-open sink: ALSA-direct playback is
+  dead (the device is busy) — everything plays through
+  pw-play now, chimes included (announce.py, report_card.py).
+  The old `aplay -D default:CARD=vc4hdmi0` form never resolved
+  on this ALSA config anyway; do not resurrect it.
 
 ### 6.3 Overrides (all in `~/board/`)
 | File | Contents | Effect |
