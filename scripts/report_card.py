@@ -18,6 +18,7 @@ import glob, json, os, subprocess, sys, time
 HOME = os.path.expanduser('~')
 CARD = os.path.join(HOME, 'announce', 'report-card.png')
 CHIME = os.path.join(HOME, 'announce', 'chime.wav')
+PREROLL = os.path.join(HOME, 'announce', 'preroll2.wav')
 def _bg_music_state():
     """(pids, soloist_playing): the christmas loop's pw-play pids,
     and whether Soloist is actively playing right now."""
@@ -309,6 +310,12 @@ def main():
         if audio:
             apath = audio if os.path.isabs(audio) else os.path.join(HOME, 'announce', audio)
             env2 = dict(os.environ); env2['XDG_RUNTIME_DIR'] = '/run/user/1000'
+            # the HDMI sink sits suspended when idle and its wake-up
+            # eats the first 1-2s of whatever plays (Boss, 2026-12-06):
+            # burn 2s of silence on the wake so Gong's first words land
+            if os.path.exists(PREROLL):
+                subprocess.run(['pw-play', PREROLL], env=env2,
+                               capture_output=True)
             proc = subprocess.Popen(['pw-play', apath], env=env2)
             assert_stream_volume(apath, env2)
             rc = proc.wait()
