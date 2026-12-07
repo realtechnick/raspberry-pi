@@ -1622,15 +1622,21 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         if av is not None:
             # the photo print: cream border, its stitch ring drawn on
             # the same transparent canvas so the whole keepsake tilts
-            # together by a degree and a bit
+            # together by a degree and a bit. The print's corners are
+            # rounded (Boss, 2026-12-07): photo masked at radius 40,
+            # the cream backing rounded concentrically at 40 + bw_.
             bw_ = 16
             ow_, oh_ = av.width + bw_ * 2, av.height + bw_ * 2
             mg = 44
             cv = Image.new("RGBA", (ow_ + mg * 2, oh_ + mg * 2), (0, 0, 0, 0))
             cvd = ImageDraw.Draw(cv)
-            cvd.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
-                          fill=(240, 234, 218, 255))
-            cv.paste(av, (mg + bw_, mg + bw_))
+            cvd.rounded_rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                                  radius=40 + bw_,
+                                  fill=(240, 234, 218, 255))
+            rad_mask = Image.new("L", (av.width, av.height), 0)
+            ImageDraw.Draw(rad_mask).rounded_rectangle(
+                [0, 0, av.width - 1, av.height - 1], radius=40, fill=255)
+            cv.paste(av, (mg + bw_, mg + bw_), rad_mask)
             sx0, sy0 = mg - 24, mg - 24
             sx1, sy1 = mg + ow_ + 24, mg + oh_ + 24
             dash, gap = 26, 16
@@ -1650,8 +1656,8 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 yy += dash + gap
             sh2 = Image.new("RGBA", cv.size, (0, 0, 0, 0))
             shd2 = ImageDraw.Draw(sh2)
-            shd2.rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
-                           fill=(0, 0, 0, 165))
+            shd2.rounded_rectangle([mg, mg, mg + ow_ - 1, mg + oh_ - 1],
+                                   radius=40 + bw_, fill=(0, 0, 0, 165))
             sh2 = sh2.filter(ImageFilter.GaussianBlur(16))
             ang = 0.0
             cvr = cv.rotate(ang, resample=Image.BICUBIC, expand=True)
