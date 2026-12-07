@@ -2019,7 +2019,13 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         if hl < 0:
             hl = first_timed
         rows = day_schedule()
-        rh = 196 if len(rows) <= 8 else max(176, 1720 // len(rows))
+        # rows must END inside the panel, not just start there:
+        # the old budget (1720 // n, floored at 176) let the last
+        # rows fall off the bottom from 10 rows up -- the 11-item
+        # trip-prep list lost its last row entirely (2026-12-07).
+        # Budget the span as (n-1) gaps plus the last row's own
+        # height (~165: note baseline at +104, ink to ~+159).
+        rh = 196 if len(rows) <= 8 else max(110, 1555 // (len(rows) - 1))
         for i, (t, title, note, place) in enumerate(rows):
             if i == hl:
                 panel(MX + 28, y - 16, MW - 56, rh, PANEL_DEEP, HL_B,
