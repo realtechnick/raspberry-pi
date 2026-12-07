@@ -298,14 +298,17 @@ def ensure_chime():
 def play_chime():
     ensure_chime()
     try:
-        # pin the HDMI device: ALSA's default on this Pi is the
-        # 3.5mm jack, which played every chime into the void until
-        # 2026-12-01
-        subprocess.Popen(["aplay", "-q", "-D",
-                          "default:CARD=vc4hdmi0", CHIME],
+        # through PipeWire to the HDMI sink (PipeWire's default sink
+        # is pinned to it). ALSA-direct is dead on this Pi: the sink
+        # is held open (no-suspend, 2026-12-06) so aplay only gets
+        # EBUSY, and the old default:CARD= form does not resolve on
+        # this ALSA config at all.
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", "/run/user/1000")
+        subprocess.Popen(["pw-play", CHIME], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except FileNotFoundError:
-        pass  # alsa-utils missing: card still shows, just silently
+        pass  # pw-play missing: card still shows, just silently
 
 
 def stop_pulse():
