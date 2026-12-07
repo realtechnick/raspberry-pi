@@ -303,7 +303,8 @@ def main():
     try:
         swaymsg('workspace', '4', env=env)
         subprocess.run(['pkill', '-x', 'swaybg'], capture_output=True); time.sleep(0.5)
-        subprocess.Popen(['aplay', '-q', '-D', 'default:CARD=vc4hdmi0', CHIME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _cenv = dict(os.environ); _cenv['XDG_RUNTIME_DIR'] = '/run/user/1000'
+        subprocess.Popen(['pw-play', CHIME], env=_cenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         swaymsg('exec', "swaybg -o '*' -i %s -m fill" % path, env=env)
         time.sleep(1.5)
         audio = spec.get('audio')
