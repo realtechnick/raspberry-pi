@@ -370,15 +370,16 @@ def day_schedule():
     o = day_outline()
     rows = (o or {}).get("schedule")
     if not rows:
-        return [(t, l, s, "") for t, l, s in SCHEDULE]
+        return [(t, l, s, "", False) for t, l, s in SCHEDULE]
     out = []
     for r in rows:
         if isinstance(r, dict):
             out.append((r.get("time", ""), r.get("label", ""),
-                        r.get("sub", ""), r.get("place", "")))
+                        r.get("sub", ""), r.get("place", ""),
+                        bool(r.get("done"))))
         else:
             t = tuple(r)
-            out.append(t + ("",) * (4 - len(t)))
+            out.append((t + ("",) * 4)[:4] + (False,))
     return out
 
 
@@ -2006,7 +2007,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         now_min = now.hour * 60 + now.minute
         hl = -1
         first_timed = -1
-        for i, (t, _t2, _n2, _p2) in enumerate(day_schedule()):
+        for i, (t, _t2, _n2, _p2, _d2) in enumerate(day_schedule()):
             if not t:
                 continue
             try:
@@ -2032,7 +2033,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         # Budget the span as (n-1) gaps plus the last row's own
         # height (~165: note baseline at +104, ink to ~+159).
         rh = 196 if len(rows) <= 8 else max(110, 1555 // (len(rows) - 1))
-        for i, (t, title, note, place) in enumerate(rows):
+        for i, (t, title, note, place, done) in enumerate(rows):
             if i == hl:
                 panel(MX + 28, y - 16, MW - 56, rh, PANEL_DEEP, HL_B,
                       radius=30, sheen=True)
@@ -2044,6 +2045,9 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                                 outline=LINE, width=2)
             if t:
                 f_t, s_t, c_t = font(48, rounded=True), t, SAGE_DEEP
+            elif done:
+                # a completed row says so on its pill (Boss, 2026-12-08)
+                f_t, s_t, c_t = font(34, rounded=True), "COMPLETED", SOFT
             else:
                 f_t, s_t, c_t = font(34, rounded=True), "ANYTIME", SOFT
             bb = d.textbbox((0, 0), s_t, font=f_t)
