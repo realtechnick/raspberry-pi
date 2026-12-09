@@ -594,6 +594,7 @@ field is absent — the same per-field preference pattern as
 | `schedule` | list of `{"time", "label", "sub", "place"?, "done"?}` | `time` like `"8:00 PM"`, or `""` for an ANYTIME row (never highlights). Highlight = most recent timed slot started; before the first slot, the first timed row lights as up-next. Optional `place` renders a location tag pill after the label (deep slate, cream text) — for out-of-house rows. Optional `"done": true` on an untimed row makes its pill read COMPLETED instead of ANYTIME (Boss, 2026-12-08 — for showing a finished day as a completed checklist). Past 8 rows the row height compresses (budget: (n−1) gaps + the last row's own height) so the day always fits the panel. |
 | `dayparts` | `{morning, midday, afternoon, evening, winddown}`, each `{"headline", "lines"[], "next_up"}` | Windows: morning 05–10 · midday 10–14 · afternoon 14–18 · evening 18–21 · winddown 21–05. `next_up` is carried but not currently rendered. |
 | `dinner` | `{"dish", "menu"[], "strip", "serves"}` | The heads-up box only — the full recipe lives in `recipe.json`. |
+| `pantry_spotlight` | `{"headline", "lines"[≤3]}` (optional) | When present, takes over the pantry box for the day: the box keeps its slot and geometry but shows this headline and lines instead of the pantry alerts (Boss, 2026-12-08 — first use: a cookie dedication). Absent = normal pantry alerts. |
 
 Maddy's write path is the same as the recipe's: she supplies the
 fields (today: by email; the fields above are the whole contract),
