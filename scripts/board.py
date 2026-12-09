@@ -2084,7 +2084,12 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         pan = pantry_alerts()
         has_pan = bool(pan and (pan.get("use_soon") or pan.get("meal_flags")
                                 or pan.get("forgotten")))
-        gh = 820 if has_pan else 1040
+        # a pantry_spotlight in the day outline takes over the
+        # pantry box for the night (Boss, 2026-12-08: the cookie
+        # dedication) -- same slot, same geometry, its own words
+        spot = (day_outline() or {}).get("pantry_spotlight") or {}
+        show_pan = has_pan or bool(spot)
+        gh = 820 if show_pan else 1040
         # one continuous gradient down the whole right column, so the two
         # sage boxes read as a single column of green, not two restarts
         colf = lambda yy: (yy - M) / (H - 2 * M)
@@ -2147,7 +2152,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                                    f"{fo['days']} days untouched",
                                    (240, 244, 232)))
         ry += gh + 36
-        dh = 700 if has_pan else H - M - ry
+        dh = 700 if show_pan else H - M - ry
         panel(RX, ry, RW, dh, SAGE_T, SAGE_B, radius=48,
               grad=(colf(ry), colf(ry + dh)))
         garland(RX, ry, RW, seed=8)
@@ -2177,7 +2182,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         serves = day_dinner()["serves"]
         f_sv = fit(serves, T_BODY, RW - 112, rounded=True, bold=False)
         text(RX + 56, ry + dh - 96, serves, f_sv, (232, 238, 220))
-        if has_pan:
+        if show_pan:
             ry += dh + 36
             ph = H - M - ry
             panel(RX, ry, RW, ph, SAGE_T, SAGE_B, radius=48,
@@ -2185,13 +2190,24 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
             garland(RX, ry, RW, seed=12)
             bubbles(RX, ry, [(RW - 90, ph - 80, 24), (66, 84, 18)])
             leaf(RX + 56, ry + 80, 48, CRIMSON if xmas else SAGE_DEEP)
-            text(RX + 124, ry + 40, "PANTRY \u2014 NEEDS A LOOK",
-                 font(50, display=True), (238, 243, 228))
-            py_ = ry + 136
-            for s, c in plines[:3]:
-                text(RX + 56, py_, s,
-                     fit(s, 54, RW - 112, rounded=True, bold=False), c)
-                py_ += 70
+            if spot:
+                text(RX + 124, ry + 40,
+                     spot.get("headline", "TONIGHT'S TREAT"),
+                     font(50, display=True), (238, 243, 228))
+                py_ = ry + 136
+                for s in spot.get("lines", [])[:3]:
+                    text(RX + 56, py_, s,
+                         fit(s, 54, RW - 112, rounded=True, bold=False),
+                         (240, 244, 232))
+                    py_ += 70
+            else:
+                text(RX + 124, ry + 40, "PANTRY \u2014 NEEDS A LOOK",
+                     font(50, display=True), (238, 243, 228))
+                py_ = ry + 136
+                for s, c in plines[:3]:
+                    text(RX + 56, py_, s,
+                         fit(s, 54, RW - 112, rounded=True, bold=False), c)
+                    py_ += 70
     avail, temp = vitals()
     vt = "musepi \u00b7 main board v0.5"
     if avail: vt += f" \u00b7 memory available {avail} MB"
