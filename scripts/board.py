@@ -2046,8 +2046,10 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
             if t:
                 f_t, s_t, c_t = font(48, rounded=True), t, SAGE_DEEP
             elif done:
-                # a completed row says so on its pill (Boss, 2026-12-08)
-                f_t, s_t, c_t = font(34, rounded=True), "COMPLETED", SOFT
+                # a completed row says so on its pill, in a green
+                # that stays legible on either theme (Boss, 2026-12-08)
+                f_t, s_t = font(34, rounded=True), "COMPLETED"
+                c_t = (46, 150, 78) if theme == "light" else (126, 216, 150)
             else:
                 f_t, s_t, c_t = font(34, rounded=True), "ANYTIME", SOFT
             bb = d.textbbox((0, 0), s_t, font=f_t)
