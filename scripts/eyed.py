@@ -53,10 +53,10 @@ for _ty in range(TH):
 # scene (does the scene's average stop moving?), not by frame-to-frame
 # motion - a hand-held target jitters forever at frame rate (measured
 # peaks 4-14 while "held still") but its slow average converges.
-CHANGE_HI = 3.0    # frame-to-frame motion that counts as "something moved"
+CHANGE_HI = 3.0    # floor for the ambient-relative activity threshold
 SETTLE_LO = 1.2    # motion below this counts as calm (idle baseline roll)
-DRIFT_LO = 2.6     # slow-scene drift (vs ~1.3 s ago) below this = arrived
-                   # (measured ambient floor on this camera: ~2.07)
+DRIFT_LO = 2.6     # floor for the ambient-relative settle threshold
+                   # (measured ambient drift floor on this camera: ~2.07)
 DRIFT_NEED = 10    # low-drift frames to settle (brief excursions decay
                    # the count by 2 instead of resetting it)
 PRESENCE_NEED = 75   # frames (~5 s) of sustained new-scene presence
@@ -64,6 +64,8 @@ PRESENCE_NEED = 75   # frames (~5 s) of sustained new-scene presence
                      # the hand-held path; sharpest buffered frame wins
 PRESENCE_DRIFT = 15  # presence counts only while drift is below this
                      # (scene is being presented, not mid-swing)
+ILLUM_RESID = 5.0    # per-region residual under a fitted brightness
+                     # scalar below this = illumination, not content
 WARMUP = 45        # frames after stream start with no decisions (~3 s,
                    # lets the sensor's AGC settle)
 ACTIVE_MAX = 300   # give up on an unsettled scene after ~20 s
@@ -97,6 +99,59 @@ def mean_diff(a, b):
     return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
 
 
+def grad_energy(t):
+    """Mean neighbour-to-neighbour luma step over a thumb. Objects ADD
+    edges (outlines, labels, texture); shadows REMOVE them (a shadow
+    scales every gradient down with the brightness)."""
+    s = 0
+    n = 0
+    for y in range(TH):
+        row = y * TW
+        for x in range(TW - 1):
+            s += abs(t[row + x + 1] - t[row + x])
+            n += 1
+    for y in range(TH - 1):
+        row = y * TW
+        for x in range(TW):
+            s += abs(t[row + TW + x] - t[row + x])
+            n += 1
+    return s / n
+
+
+def mean_luma(t):
+    return sum(t) / len(t)
+
+
+def illum_resid(new, before):
+    """Largest per-region residual after fitting a brightness scalar
+    per region (4x3 grid). A pure illumination change - a shadow
+    falling, a shadow lifting, a lamp - is absorbed by the regional
+    scalars and leaves a small residual everywhere; a content change
+    (an object arriving or leaving) cannot be fitted by any scalar
+    and leaves a large residual in its region."""
+    worst = 0.0
+    for ry in range(3):
+        for rx in range(4):
+            sn = 0.0
+            sb = 0.0
+            n = 0
+            for y in range(ry * 20, ry * 20 + 20):
+                row = y * TW
+                for x in range(rx * 24, rx * 24 + 24):
+                    sn += new[row + x]
+                    sb += before[row + x]
+                    n += 1
+            k = sn / max(1.0, sb)
+            r = 0.0
+            for y in range(ry * 20, ry * 20 + 20):
+                row = y * TW
+                for x in range(rx * 24, rx * 24 + 24):
+                    r += abs(new[row + x]
+                             - min(255.0, before[row + x] * k))
+            worst = max(worst, r / n)
+    return worst
+
+
 class Trigger:
     """Change-then-settle state machine over smoothed thumbs.
 
@@ -119,6 +174,13 @@ class Trigger:
         self.baseline = None     # slow scene while calm (rolling)
         self.scene_before = None  # baseline snapshot when activity began
         self.last_empty = None   # scene_before of the most recent capture
+        self.last_captured = None  # slow scene of the most recent capture
+        self.amb_motion = 2.0    # ambient floors, learned from windows
+        self.amb_drift = 1.5     # spent wholly in idle - thresholds
+        # (inits biased low: a cold start should be eager and let the
+        # room teach it caution within seconds, never the reverse)
+        self.idle_peak = 0.0     # ride on these, not on absolutes
+        self.idle_peak_drift = 0.0
         self.mode = "idle"       # idle | active | cooldown
         self.still = 0
         self.present = 0
@@ -141,6 +203,14 @@ class Trigger:
         self.active_frames = 0
         self.age = 0
 
+    @property
+    def change_hi(self):
+        return max(CHANGE_HI, self.amb_motion * 1.6)
+
+    @property
+    def drift_lo(self):
+        return max(DRIFT_LO, self.amb_drift * 1.5)
+
     def _exit_active(self, scene_diff, kind):
         """Leave active for cooldown; fire only a genuinely new scene."""
         self.mode = "cooldown"
@@ -157,8 +227,22 @@ class Trigger:
             log(f"{kind}: back at the pre-placement scene "
                 f"(item removed) - no capture")
             return None
-        log(f"{kind}: new scene (diff {scene_diff:.2f}) - CAPTURE")
+        if (self.last_captured is not None
+                and mean_diff(self.slow, self.last_captured) < NEW_SCENE):
+            log(f"{kind}: same scene as the last capture - no capture")
+            return None
+        resid = illum_resid(self.slow, self.scene_before)
+        if resid < ILLUM_RESID:
+            log(f"{kind}: illumination change only (resid "
+                f"{resid:.2f}, luma {mean_luma(self.scene_before):.0f} "
+                f"-> {mean_luma(self.slow):.0f}) - no capture")
+            return None
+        g_before = grad_energy(self.scene_before)
+        g_new = grad_energy(self.slow)
+        log(f"{kind}: new scene (diff {scene_diff:.2f}, resid "
+            f"{resid:.2f}, grad {g_before:.2f} -> {g_new:.2f}) - CAPTURE")
         self.last_empty = self.scene_before
+        self.last_captured = self.slow
         return kind
 
     def feed(self, raw):
@@ -182,6 +266,16 @@ class Trigger:
             self.slow_hist.pop(0)
         drift = mean_diff(self.slow, self.slow_hist[0])
 
+        if self.mode == "idle" and motion < 8.0 and drift < 8.0:
+            # Ambient evidence counts only from frames spent in idle
+            # AND at ambient magnitudes; a busy second that happens to
+            # END in idle, or the first frame of an event seen from
+            # idle, must not teach the room's floor to be the event.
+            if motion > self.idle_peak:
+                self.idle_peak = motion
+            if drift > self.idle_peak_drift:
+                self.idle_peak_drift = drift
+
         self.age += 1
         if self.age <= WARMUP:
             self.baseline = self.slow  # let the AGC settle, no decisions
@@ -196,26 +290,43 @@ class Trigger:
             if self.peak > 1.0 or self.peak_drift > 0.5:
                 log(f"peak motion {self.peak:.2f} drift "
                     f"{self.peak_drift:.2f} mode={self.mode}")
+            if self.idle_peak > 0.0 or self.idle_peak_drift > 0.0:
+                # Learn the room's ambient floors from idle-only
+                # windows, clamped to sane ceilings.
+                self.amb_motion = min(
+                    6.0, 0.7 * self.amb_motion + 0.3 * self.idle_peak)
+                self.amb_drift = min(
+                    4.0, 0.7 * self.amb_drift
+                    + 0.3 * self.idle_peak_drift)
+            self.idle_peak = 0.0
+            self.idle_peak_drift = 0.0
             self.peak = 0.0
             self.peak_drift = 0.0
             self.peak_ts = now
 
         if self.mode == "idle":
-            if motion > CHANGE_HI:
+            diverged = mean_diff(self.slow, self.baseline)
+            if motion > self.change_hi or diverged > NEW_SCENE:
                 self.mode = "active"
                 self.scene_before = self.baseline
                 self.active_frames = 1
                 self.still = 0
                 self.present = 0
-                log(f"active (motion {motion:.2f})")
-            elif mean_diff(self.slow, self.baseline) < 2.0:
-                self.baseline = self.slow  # absorb slow light drift
+                log(f"active (motion {motion:.2f}, "
+                    f"diverged {diverged:.2f})")
+            elif diverged < 2.0:
+                # Leak the baseline toward the scene very slowly -
+                # light-drift timescale (minutes), far too slow to
+                # absorb any real arrival.
+                self.baseline = bytes(
+                    (a * 98 + b * 2) // 100
+                    for a, b in zip(self.baseline, self.slow))
             return None
 
         if self.mode == "active":
             self.active_frames += 1
             scene_diff = mean_diff(self.slow, self.scene_before)
-            if drift < DRIFT_LO:
+            if drift < self.drift_lo:
                 self.still += 1
             else:
                 self.still = max(0, self.still - 2)
@@ -238,7 +349,7 @@ class Trigger:
         # previous capture's cooldown. The scene gates in "active"
         # keep the early exit honest (a retreating hand settles back
         # to the scene_before and is suppressed there).
-        if motion > CHANGE_HI:
+        if motion > self.change_hi:
             self.mode = "active"
             self.scene_before = self.baseline
             self.active_frames = 1
@@ -469,7 +580,7 @@ def start_stream():
 
 def run():
     os.makedirs(SPOOL, exist_ok=True)
-    log("eyed v1.4 starting (cores 0-1 by unit, mule-yielding)")
+    log("eyed v1.5 starting (cores 0-1 by unit, mule-yielding)")
     proc = None
     trig = Trigger()
     buf = collections.deque(maxlen=12)  # ~0.8 s of frames for best-pick
