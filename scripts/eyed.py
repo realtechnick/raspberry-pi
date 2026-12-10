@@ -48,12 +48,16 @@ for _ty in range(TH):
         _col = _tx * W // TW
         TIDX.append((_row * W + _col) * 2)
 
-# Trigger tuning (EMA-smoothed luma diffs, 0-255 scale). v1.1 values are
-# provisional; eyed.log records transitions + motion peaks for calibration.
+# Trigger tuning. v1.3: settle is judged by DRIFT of a slow EMA of the
+# scene (does the scene's average stop moving?), not by frame-to-frame
+# motion - a hand-held target jitters forever at frame rate (measured
+# peaks 4-14 while "held still") but its slow average converges.
 CHANGE_HI = 3.0    # frame-to-frame motion that counts as "something moved"
-SETTLE_LO = 1.2    # motion below this counts as "holding still"
-SETTLE_NEED = 8    # consecutive still frames (~0.5 s at 15 fps) to settle
-ACTIVE_MAX = 225   # give up on an unsettled scene after ~15 s
+SETTLE_LO = 1.2    # motion below this counts as calm (idle baseline roll)
+DRIFT_LO = 2.0     # slow-scene drift (vs ~1.3 s ago) below this = arrived
+DRIFT_NEED = 10    # low-drift frames to settle (brief excursions decay
+                   # the count by 2 instead of resetting it)
+ACTIVE_MAX = 300   # give up on an unsettled scene after ~20 s
 COOLDOWN = 45      # frames ignored after a capture (~3 s)
 NEW_SCENE = 4.0    # settled scene must differ from the pre-activity
                    # scene by at least this, or it was just a removal
@@ -85,34 +89,43 @@ def mean_diff(a, b):
 
 
 class Trigger:
-    """Change-then-settle state machine over EMA-smoothed thumbs.
+    """Change-then-settle state machine over smoothed thumbs.
 
-    Motion is measured frame-to-frame (current smoothed thumb vs the
-    previous one); the capture gate compares the settled scene against
-    the scene as it was BEFORE the activity started, and also against
-    the remembered pre-placement scene - so taking the item away again
-    (the counter returning to how it looked empty) never fires.
+    Two smoothed views of the scene: a fast EMA (alpha 0.5) whose
+    frame-to-frame motion detects activity, and a slow EMA (alpha
+    0.12, ~0.5 s time constant) that represents the scene itself. A
+    capture fires when the slow scene stops DRIFTING (its value now
+    vs ~1.3 s ago barely changes) while differing from the scene as
+    it was before the activity - hand tremor is fast and zero-mean,
+    so it moves the fast view but not the slow one. The gate also
+    compares against the remembered pre-placement scene, so taking
+    the item away again never fires.
     """
 
     def __init__(self):
-        self.ema = None          # smoothed current thumb
-        self.prev_ema = None     # smoothed previous thumb
-        self.baseline = None     # scene while calm (rolling)
+        self.ema = None          # fast smoothed thumb (motion)
+        self.prev_ema = None
+        self.slow = None         # slow smoothed thumb (scene identity)
+        self.slow_hist = []      # recent slow thumbs for drift checks
+        self.baseline = None     # slow scene while calm (rolling)
         self.scene_before = None  # baseline snapshot when activity began
         self.last_empty = None   # scene_before of the most recent capture
         self.mode = "idle"       # idle | active | cooldown
-        self.settle = 0
+        self.still = 0
         self.active_frames = 0
         self.cool = 0
         self.peak = 0.0          # motion peak this second (diagnostics)
+        self.peak_drift = 0.0
         self.peak_ts = 0.0
 
     def reset(self):
         self.ema = None
         self.prev_ema = None
+        self.slow = None
+        self.slow_hist = []
         self.baseline = None
         self.mode = "idle"
-        self.settle = 0
+        self.still = 0
         self.active_frames = 0
 
     def feed(self, raw):
@@ -120,20 +133,33 @@ class Trigger:
         if self.ema is None:
             self.ema = raw
             self.prev_ema = raw
+            self.slow = raw
             self.baseline = raw
+            self.slow_hist = [raw]
             return False
         self.prev_ema = self.ema
-        # EMA alpha 0.5: halves sensor-grain noise, one frame of lag.
+        # Fast EMA alpha 0.5: halves sensor-grain noise, one frame of lag.
         self.ema = bytes((a + b) // 2 for a, b in zip(self.ema, raw))
         motion = mean_diff(self.ema, self.prev_ema)
+        # Slow EMA alpha ~0.12: the scene itself, tremor averaged out.
+        self.slow = bytes((a * 88 + b * 12) // 100
+                          for a, b in zip(self.slow, raw))
+        self.slow_hist.append(self.slow)
+        if len(self.slow_hist) > 20:
+            self.slow_hist.pop(0)
+        drift = mean_diff(self.slow, self.slow_hist[0])
 
         now = time.time()
         if motion > self.peak:
             self.peak = motion
+        if drift > self.peak_drift:
+            self.peak_drift = drift
         if now - self.peak_ts >= 1.0:
-            if self.peak > 1.0:
-                log(f"motion peak {self.peak:.2f} mode={self.mode}")
+            if self.peak > 1.0 or self.peak_drift > 0.5:
+                log(f"peak motion {self.peak:.2f} drift "
+                    f"{self.peak_drift:.2f} mode={self.mode}")
             self.peak = 0.0
+            self.peak_drift = 0.0
             self.peak_ts = now
 
         if self.mode == "idle":
@@ -141,29 +167,30 @@ class Trigger:
                 self.mode = "active"
                 self.scene_before = self.baseline
                 self.active_frames = 1
-                self.settle = 0
+                self.still = 0
                 log(f"active (motion {motion:.2f})")
-            elif motion < SETTLE_LO:
-                self.baseline = self.ema  # absorb slow light drift
+            elif mean_diff(self.slow, self.baseline) < 2.0:
+                self.baseline = self.slow  # absorb slow light drift
             return False
 
         if self.mode == "active":
             self.active_frames += 1
-            if motion < SETTLE_LO:
-                self.settle += 1
+            if drift < DRIFT_LO:
+                self.still += 1
             else:
-                self.settle = 0
-            if self.settle >= SETTLE_NEED:
-                scene_diff = mean_diff(self.ema, self.scene_before)
+                self.still = max(0, self.still - 2)
+            if self.still >= DRIFT_NEED:
+                scene_diff = mean_diff(self.slow, self.scene_before)
                 self.mode = "cooldown"
                 self.cool = COOLDOWN
-                self.baseline = self.ema
+                self.baseline = self.slow
                 if scene_diff < NEW_SCENE:
                     log(f"settled but scene ~unchanged "
                         f"(diff {scene_diff:.2f}) - no capture")
                     return False
                 if (self.last_empty is not None
-                        and mean_diff(self.ema, self.last_empty) < NEW_SCENE):
+                        and mean_diff(self.slow, self.last_empty)
+                        < NEW_SCENE):
                     log("settled back at the pre-placement scene "
                         "(item removed) - no capture")
                     return False
@@ -172,7 +199,7 @@ class Trigger:
                 return True
             if self.active_frames > ACTIVE_MAX:
                 log("active timeout - back to idle")
-                self.baseline = self.ema
+                self.baseline = self.slow
                 self.mode = "idle"
             return False
 
@@ -185,12 +212,12 @@ class Trigger:
             self.mode = "active"
             self.scene_before = self.baseline
             self.active_frames = 1
-            self.settle = 0
+            self.still = 0
             log(f"cooldown cut short by motion {motion:.2f} - active")
             return False
         self.cool -= 1
         if self.cool <= 0:
-            self.baseline = self.ema
+            self.baseline = self.slow
             self.mode = "idle"
         return False
 
@@ -400,7 +427,7 @@ def start_stream():
 
 def run():
     os.makedirs(SPOOL, exist_ok=True)
-    log("eyed v1.1 starting (cores 0-1 by unit, mule-yielding)")
+    log("eyed v1.3 starting (cores 0-1 by unit, mule-yielding)")
     proc = None
     trig = Trigger()
     mule = False
