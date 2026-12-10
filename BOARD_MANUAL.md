@@ -182,7 +182,12 @@ The portrait print is alive. `portraitd` (`snow/portraitd.c`, user
 service `portraitd.service`, enabled at boot, NOT season-gated) is a
 layer-shell overlay client holding a 600x667 surface over the photo
 print at board coords (184, 1060) — the print's exact position,
-verified against a production render's border box. It draws the
+verified against a production render's border box. **Layer: BOTTOM**
+(since 2026-12-09) — above swaybg's BACKGROUND, below snowd/lightsd
+on TOP, so snow falls IN FRONT of the portrait structurally. It
+began life on TOP, where stacking vs snowd was creation-order luck;
+the 2026-12-09 affinity restarts recreated its surface after
+snowd's and the snow went behind the avatar until the layer move. It draws the
 current print and animates two things over it, the recipe Boss
 approved in the 2026-12-05 previews (v3):
 
