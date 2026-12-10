@@ -2035,9 +2035,19 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         rh = 196 if len(rows) <= 8 else max(110, 1555 // (len(rows) - 1))
         for i, (t, title, note, place, done) in enumerate(rows):
             if i == hl:
-                panel(MX + 28, y - 16, MW - 56, rh, PANEL_DEEP, HL_B,
+                # the box hugs the row's CONTENT (title at +26, pill
+                # to +115, note ink to ~+159), not the row pitch: the
+                # old pitch-tall box sat 16 too high and its bottom
+                # edge cut through the note at dense pitches (Boss,
+                # 2026-12-10). Clamp only at extreme density, where
+                # the box centers on the content instead.
+                c_top, c_bot = 26, (159 if note else 115)
+                box_h = min(c_bot - c_top + 32, rh + 20)
+                box_top = y + (c_top + c_bot) // 2 - box_h // 2
+                panel(MX + 28, box_top, MW - 56, box_h, PANEL_DEEP, HL_B,
                       radius=30, sheen=True)
-                d.rounded_rectangle([MX + 28, y - 16, MX + 40, y - 16 + rh],
+                d.rounded_rectangle([MX + 28, box_top, MX + 40,
+                                     box_top + box_h],
                                     radius=6,
                                     fill=CRIMSON if xmas else OLIVE)
             d.rounded_rectangle([MX + 56, y + 49, MX + 356, y + 115], radius=33,
