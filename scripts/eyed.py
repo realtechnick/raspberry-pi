@@ -70,6 +70,20 @@ HOME_TOL = 8.0       # settled scene within this of the learned home
                      # scene counts as "just the empty station" - a
                      # generous tolerance, since a real object on the
                      # counter is never this close to the empty room
+QUIET_MIN_DIFF = 10.0  # an event that never saw motion above the
+                     # activity threshold (pure scene-divergence entry:
+                     # daylight drift, AGC wander) must change the scene
+                     # by at least this to capture - below it, it is
+                     # the environment moving, not an arrival. Real
+                     # placements arrive with a hand (motion) and/or
+                     # diffs of 15-80; measured drift false-fires sat
+                     # at diff 4.4, resid ~6, on 2026-12-10.
+DRIFT_RESID_MAX = 10.0  # ...and its illumination residual must also
+                     # sit under this. A quietly-arrived OBJECT still
+                     # leaves a large regional residual (a scalar
+                     # cannot fit a localized thing), so high resid
+                     # vetoes the drift verdict and the normal gates
+                     # decide. Measured: drift ~6, small object ~20.
 WARMUP = 45        # frames after stream start with no decisions (~3 s,
                    # lets the sensor's AGC settle)
 ACTIVE_MAX = 300   # give up on an unsettled scene after ~20 s
@@ -189,6 +203,9 @@ class Trigger:
         self.idle_peak = 0.0     # ride on these, not on absolutes
         self.idle_peak_drift = 0.0
         self.mode = "idle"       # idle | active | cooldown
+        self.evt_peak = 0.0      # peak motion of the current event -
+                                 # distinguishes an arrival (a hand
+                                 # moved) from pure divergence drift
         self.still = 0
         self.present = 0
         self.active_frames = 0
@@ -205,6 +222,7 @@ class Trigger:
         self.slow_hist = []
         self.baseline = None
         self.mode = "idle"
+        self.evt_peak = 0.0
         self.still = 0
         self.present = 0
         self.active_frames = 0
@@ -226,6 +244,22 @@ class Trigger:
         self.baseline = self.slow
         self.still = 0
         self.present = 0
+        resid = illum_resid(self.slow, self.scene_before)
+        if (self.evt_peak < self.change_hi
+                and scene_diff < QUIET_MIN_DIFF
+                and resid < DRIFT_RESID_MAX):
+            # Born of divergence alone, small, and fittable as light:
+            # the environment drifted (daylight, AGC), nothing arrived.
+            # Suppress, and ratchet home to the settled scene - the
+            # station at rest in the CURRENT light. Without the
+            # ratchet, home goes stale whenever the light changes
+            # materially and the home gate deadlocks (2026-12-10
+            # table false-fires).
+            log(f"{kind}: environmental drift only (diff "
+                f"{scene_diff:.2f}, peak motion {self.evt_peak:.2f}, "
+                f"resid {resid:.2f}) - no capture; home re-learned")
+            self.home = self.slow
+            return None
         if scene_diff < NEW_SCENE:
             log(f"{kind}: scene ~unchanged (diff {scene_diff:.2f}) "
                 f"- no capture")
@@ -252,7 +286,6 @@ class Trigger:
                 and mean_diff(self.slow, self.last_captured) < NEW_SCENE):
             log(f"{kind}: same scene as the last capture - no capture")
             return None
-        resid = illum_resid(self.slow, self.scene_before)
         if resid < ILLUM_RESID:
             log(f"{kind}: illumination change only (resid "
                 f"{resid:.2f}, luma {mean_luma(self.scene_before):.0f} "
@@ -350,6 +383,7 @@ class Trigger:
                 self.mode = "active"
                 self.scene_before = self.baseline
                 self.active_frames = 1
+                self.evt_peak = motion
                 self.still = 0
                 self.present = 0
                 log(f"active (motion {motion:.2f}, "
@@ -361,10 +395,22 @@ class Trigger:
                 self.baseline = bytes(
                     (a * 98 + b * 2) // 100
                     for a, b in zip(self.baseline, self.slow))
+            elif drift < self.drift_lo:
+                # The 2.0-4.0 band used to be a dead zone: no leak,
+                # no entry, so slow drift accumulated there until it
+                # crossed NEW_SCENE and fired as a fake arrival. Leak
+                # gently on calm frames only (tau ~13 s) - tracks
+                # sunlight ramps, still far too slow to chase a real
+                # placement, which moves drift while it happens.
+                self.baseline = bytes(
+                    (a * 995 + b * 5) // 1000
+                    for a, b in zip(self.baseline, self.slow))
             return None
 
         if self.mode == "active":
             self.active_frames += 1
+            if motion > self.evt_peak:
+                self.evt_peak = motion
             scene_diff = mean_diff(self.slow, self.scene_before)
             if drift < self.drift_lo:
                 self.still += 1
@@ -393,6 +439,7 @@ class Trigger:
             self.mode = "active"
             self.scene_before = self.baseline
             self.active_frames = 1
+            self.evt_peak = motion
             self.still = 0
             self.present = 0
             log(f"cooldown cut short by motion {motion:.2f} - active")
@@ -620,7 +667,7 @@ def start_stream():
 
 def run():
     os.makedirs(SPOOL, exist_ok=True)
-    log("eyed v1.6 starting (cores 0-1 by unit, mule-yielding)")
+    log("eyed v1.7 starting (cores 0-1 by unit, mule-yielding)")
     proc = None
     trig = Trigger()
     buf = collections.deque(maxlen=12)  # ~0.8 s of frames for best-pick
