@@ -715,7 +715,7 @@ static void create_surface(void) {
     surface = wl_compositor_create_surface(compositor);
     layer_surface = zwlr_layer_shell_v1_get_layer_surface(
         layer_shell, surface, NULL,
-        ZWLR_LAYER_SHELL_V1_LAYER_TOP, "portrait");
+        ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "portrait");
     zwlr_layer_surface_v1_add_listener(layer_surface,
                                        &layer_listener, NULL);
     zwlr_layer_surface_v1_set_anchor(
