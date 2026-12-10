@@ -66,6 +66,10 @@ PRESENCE_DRIFT = 15  # presence counts only while drift is below this
                      # (scene is being presented, not mid-swing)
 ILLUM_RESID = 5.0    # per-region residual under a fitted brightness
                      # scalar below this = illumination, not content
+HOME_TOL = 8.0       # settled scene within this of the learned home
+                     # scene counts as "just the empty station" - a
+                     # generous tolerance, since a real object on the
+                     # counter is never this close to the empty room
 WARMUP = 45        # frames after stream start with no decisions (~3 s,
                    # lets the sensor's AGC settle)
 ACTIVE_MAX = 300   # give up on an unsettled scene after ~20 s
@@ -175,6 +179,9 @@ class Trigger:
         self.scene_before = None  # baseline snapshot when activity began
         self.last_empty = None   # scene_before of the most recent capture
         self.last_captured = None  # slow scene of the most recent capture
+        self.home = None         # the station at rest, learned during
+        self.calm_frames = 0     # long calm idle - survives session
+                                 # chaos that pollutes last_empty
         self.amb_motion = 2.0    # ambient floors, learned from windows
         self.amb_drift = 1.5     # spent wholly in idle - thresholds
         # (inits biased low: a cold start should be eager and let the
@@ -215,6 +222,7 @@ class Trigger:
         """Leave active for cooldown; fire only a genuinely new scene."""
         self.mode = "cooldown"
         self.cool = COOLDOWN
+        self.calm_frames = 0
         self.baseline = self.slow
         self.still = 0
         self.present = 0
@@ -222,10 +230,23 @@ class Trigger:
             log(f"{kind}: scene ~unchanged (diff {scene_diff:.2f}) "
                 f"- no capture")
             return None
+        if (self.home is not None
+                and mean_diff(self.slow, self.home) < HOME_TOL):
+            # The station is empty again: the last captured thing has
+            # demonstrably left, so the removal reference and the
+            # same-scene reference have both done their jobs - clear
+            # them, or a later re-placement of the same item would be
+            # mistaken for its removal / its own first capture.
+            log(f"{kind}: scene is just the empty station "
+                f"- no capture")
+            self.last_empty = None
+            self.last_captured = None
+            return None
         if (self.last_empty is not None
                 and mean_diff(self.slow, self.last_empty) < NEW_SCENE):
             log(f"{kind}: back at the pre-placement scene "
                 f"(item removed) - no capture")
+            self.last_empty = None
             return None
         if (self.last_captured is not None
                 and mean_diff(self.slow, self.last_captured) < NEW_SCENE):
@@ -305,6 +326,25 @@ class Trigger:
             self.peak_ts = now
 
         if self.mode == "idle":
+            # Home learning: after ~5 s of continuous calm, snapshot
+            # the scene as the station-at-rest; keep refreshing it
+            # while calm persists so it tracks the empty room's own
+            # slow light drift.
+            if motion < self.change_hi and drift < self.drift_lo:
+                self.calm_frames += 1
+                if self.calm_frames % 75 == 0:
+                    # Adopt as home only a scene consistent with the
+                    # current home (the empty room drifting in light),
+                    # or - after ~5 unbroken calm minutes - any scene
+                    # at all: something that sits that long IS the
+                    # room at rest, furniture included. A placed item
+                    # never becomes home just by sitting calmly.
+                    if (self.home is None
+                            or mean_diff(self.slow, self.home) < NEW_SCENE
+                            or self.calm_frames >= 4500):
+                        self.home = self.slow
+            else:
+                self.calm_frames = 0
             diverged = mean_diff(self.slow, self.baseline)
             if motion > self.change_hi or diverged > NEW_SCENE:
                 self.mode = "active"
@@ -580,7 +620,7 @@ def start_stream():
 
 def run():
     os.makedirs(SPOOL, exist_ok=True)
-    log("eyed v1.5 starting (cores 0-1 by unit, mule-yielding)")
+    log("eyed v1.6 starting (cores 0-1 by unit, mule-yielding)")
     proc = None
     trig = Trigger()
     buf = collections.deque(maxlen=12)  # ~0.8 s of frames for best-pick
