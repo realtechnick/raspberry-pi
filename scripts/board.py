@@ -2053,13 +2053,17 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
             d.rounded_rectangle([MX + 56, y + 49, MX + 356, y + 115], radius=33,
                                 fill=PANEL_DEEP if i != hl else PILL_HL,
                                 outline=LINE, width=2)
-            if t:
-                f_t, s_t, c_t = font(48, rounded=True), t, SAGE_DEEP
-            elif done:
+            if done:
                 # a completed row says so on its pill, in a green
                 # that stays legible on either theme (Boss, 2026-12-08)
+                # - done wins over the time: a timed row that is done
+                # shows COMPLETED, not its time (Boss, 2026-12-10;
+                # before this, `if t` ran first and timed done rows
+                # kept showing their times)
                 f_t, s_t = font(34, rounded=True), "COMPLETED"
                 c_t = (46, 150, 78) if theme == "light" else (126, 216, 150)
+            elif t:
+                f_t, s_t, c_t = font(48, rounded=True), t, SAGE_DEEP
             else:
                 f_t, s_t, c_t = font(34, rounded=True), "ANYTIME", SOFT
             bb = d.textbbox((0, 0), s_t, font=f_t)
