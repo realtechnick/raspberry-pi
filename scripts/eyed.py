@@ -15,6 +15,7 @@ Stop switch: touch ~/eye/disabled (watcher idles) or systemctl --user
 stop eyed. Log: ~/eye/eyed.log.
 """
 
+import collections
 import glob
 import json
 import os
@@ -54,9 +55,17 @@ for _ty in range(TH):
 # peaks 4-14 while "held still") but its slow average converges.
 CHANGE_HI = 3.0    # frame-to-frame motion that counts as "something moved"
 SETTLE_LO = 1.2    # motion below this counts as calm (idle baseline roll)
-DRIFT_LO = 2.0     # slow-scene drift (vs ~1.3 s ago) below this = arrived
+DRIFT_LO = 2.6     # slow-scene drift (vs ~1.3 s ago) below this = arrived
+                   # (measured ambient floor on this camera: ~2.07)
 DRIFT_NEED = 10    # low-drift frames to settle (brief excursions decay
                    # the count by 2 instead of resetting it)
+PRESENCE_NEED = 75   # frames (~5 s) of sustained new-scene presence
+                     # that fire a capture even if drift never settles -
+                     # the hand-held path; sharpest buffered frame wins
+PRESENCE_DRIFT = 15  # presence counts only while drift is below this
+                     # (scene is being presented, not mid-swing)
+WARMUP = 45        # frames after stream start with no decisions (~3 s,
+                   # lets the sensor's AGC settle)
 ACTIVE_MAX = 300   # give up on an unsettled scene after ~20 s
 COOLDOWN = 45      # frames ignored after a capture (~3 s)
 NEW_SCENE = 4.0    # settled scene must differ from the pre-activity
@@ -112,7 +121,9 @@ class Trigger:
         self.last_empty = None   # scene_before of the most recent capture
         self.mode = "idle"       # idle | active | cooldown
         self.still = 0
+        self.present = 0
         self.active_frames = 0
+        self.age = 0
         self.cool = 0
         self.peak = 0.0          # motion peak this second (diagnostics)
         self.peak_drift = 0.0
@@ -126,17 +137,39 @@ class Trigger:
         self.baseline = None
         self.mode = "idle"
         self.still = 0
+        self.present = 0
         self.active_frames = 0
+        self.age = 0
+
+    def _exit_active(self, scene_diff, kind):
+        """Leave active for cooldown; fire only a genuinely new scene."""
+        self.mode = "cooldown"
+        self.cool = COOLDOWN
+        self.baseline = self.slow
+        self.still = 0
+        self.present = 0
+        if scene_diff < NEW_SCENE:
+            log(f"{kind}: scene ~unchanged (diff {scene_diff:.2f}) "
+                f"- no capture")
+            return None
+        if (self.last_empty is not None
+                and mean_diff(self.slow, self.last_empty) < NEW_SCENE):
+            log(f"{kind}: back at the pre-placement scene "
+                f"(item removed) - no capture")
+            return None
+        log(f"{kind}: new scene (diff {scene_diff:.2f}) - CAPTURE")
+        self.last_empty = self.scene_before
+        return kind
 
     def feed(self, raw):
-        """Feed one raw thumb; return True exactly once per capture."""
+        """Feed one raw thumb; return 'settle', 'presence' or None."""
         if self.ema is None:
             self.ema = raw
             self.prev_ema = raw
             self.slow = raw
             self.baseline = raw
             self.slow_hist = [raw]
-            return False
+            return None
         self.prev_ema = self.ema
         # Fast EMA alpha 0.5: halves sensor-grain noise, one frame of lag.
         self.ema = bytes((a + b) // 2 for a, b in zip(self.ema, raw))
@@ -148,6 +181,11 @@ class Trigger:
         if len(self.slow_hist) > 20:
             self.slow_hist.pop(0)
         drift = mean_diff(self.slow, self.slow_hist[0])
+
+        self.age += 1
+        if self.age <= WARMUP:
+            self.baseline = self.slow  # let the AGC settle, no decisions
+            return None
 
         now = time.time()
         if motion > self.peak:
@@ -168,40 +206,32 @@ class Trigger:
                 self.scene_before = self.baseline
                 self.active_frames = 1
                 self.still = 0
+                self.present = 0
                 log(f"active (motion {motion:.2f})")
             elif mean_diff(self.slow, self.baseline) < 2.0:
                 self.baseline = self.slow  # absorb slow light drift
-            return False
+            return None
 
         if self.mode == "active":
             self.active_frames += 1
+            scene_diff = mean_diff(self.slow, self.scene_before)
             if drift < DRIFT_LO:
                 self.still += 1
             else:
                 self.still = max(0, self.still - 2)
+            if scene_diff > NEW_SCENE and drift < PRESENCE_DRIFT:
+                self.present += 1
+            else:
+                self.present = max(0, self.present - 2)
             if self.still >= DRIFT_NEED:
-                scene_diff = mean_diff(self.slow, self.scene_before)
-                self.mode = "cooldown"
-                self.cool = COOLDOWN
-                self.baseline = self.slow
-                if scene_diff < NEW_SCENE:
-                    log(f"settled but scene ~unchanged "
-                        f"(diff {scene_diff:.2f}) - no capture")
-                    return False
-                if (self.last_empty is not None
-                        and mean_diff(self.slow, self.last_empty)
-                        < NEW_SCENE):
-                    log("settled back at the pre-placement scene "
-                        "(item removed) - no capture")
-                    return False
-                log(f"settled, new scene (diff {scene_diff:.2f}) - CAPTURE")
-                self.last_empty = self.scene_before
-                return True
+                return self._exit_active(scene_diff, "settle")
+            if self.present >= PRESENCE_NEED:
+                return self._exit_active(scene_diff, "presence")
             if self.active_frames > ACTIVE_MAX:
                 log("active timeout - back to idle")
                 self.baseline = self.slow
                 self.mode = "idle"
-            return False
+            return None
 
         # cooldown: normally just a refractory period, but real motion
         # ends it early - a fresh placement must never be eaten by the
@@ -213,13 +243,14 @@ class Trigger:
             self.scene_before = self.baseline
             self.active_frames = 1
             self.still = 0
+            self.present = 0
             log(f"cooldown cut short by motion {motion:.2f} - active")
-            return False
+            return None
         self.cool -= 1
         if self.cool <= 0:
             self.baseline = self.slow
             self.mode = "idle"
-        return False
+        return None
 
 
 def mule_running():
@@ -238,6 +269,17 @@ def luma_image(frame):
 def sharpness(frame):
     edges = luma_image(frame).filter(ImageFilter.FIND_EDGES)
     return ImageStat.Stat(edges).mean[0]
+
+
+def sharpness_small(frame):
+    """Cheap sharpness on a half-res luma - for ranking buffered frames."""
+    img = luma_image(frame).resize((W // 2, H // 2))
+    return ImageStat.Stat(img.filter(ImageFilter.FIND_EDGES)).mean[0]
+
+
+def pick_sharpest(frames):
+    """The crispest of the recent frames - a held item's best moment."""
+    return max(frames, key=sharpness_small)
 
 
 def preview_rgb(frame):
@@ -427,9 +469,10 @@ def start_stream():
 
 def run():
     os.makedirs(SPOOL, exist_ok=True)
-    log("eyed v1.3 starting (cores 0-1 by unit, mule-yielding)")
+    log("eyed v1.4 starting (cores 0-1 by unit, mule-yielding)")
     proc = None
     trig = Trigger()
+    buf = collections.deque(maxlen=12)  # ~0.8 s of frames for best-pick
     mule = False
     frame_no = 0
 
@@ -478,8 +521,10 @@ def run():
         if mule:
             continue
 
-        if trig.feed(thumb(frame)):
-            handle_capture(frame, "settle")
+        buf.append(frame)
+        decision = trig.feed(thumb(frame))
+        if decision:
+            handle_capture(pick_sharpest(list(buf)), decision)
 
 
 if __name__ == "__main__":
