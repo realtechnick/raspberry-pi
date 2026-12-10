@@ -1,0 +1,13 @@
+[Unit]
+Description=MusePi kitchen eye watcher (PS Eye scan station)
+After=default.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/technick/eye/eyed.py
+Restart=on-failure
+RestartSec=3
+CPUAffinity=0-1
+StandardError=file:/home/technick/eye/eyed.err
+
+[Install]
+WantedBy=default.target
