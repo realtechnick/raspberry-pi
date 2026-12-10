@@ -250,20 +250,26 @@ sway-kiosk.conf holds the 4K default; the Pi's mode line is state).
 
 Boss noticed the board blinking, music skipping, and snow stuttering
 while the browser mule (Chromium) worked — Chromium saturates all four
-cores. Soft isolation, no kernel change: **core 3 is the house core.**
+cores. Soft isolation, no kernel change: **cores 2-3 are the house
+cores.** (First cut was core 3 alone; Boss caught a blink on the 30 s
+swaps within minutes — /proc/stat showed cpu3 at 100% with zero idle
+while cores 0-2 sat idle: renders + sway + snow + audio genuinely need
+more than one core, and the swap's swaybg PNG decode queued behind
+them, stretching the swap gap into visibility. Widened to 2-3 the
+same evening; the mule shrank to 0-1.)
 Every board-family user service carries a drop-in
 (`~/.config/systemd/user/<unit>.service.d/affinity.conf` with
-`CPUAffinity=3`): boardd (also `Nice=5`, so its render subprocess
-yields inside the core), snowd, lightsd, portraitd, soloist,
+`CPUAffinity=2-3`): boardd (also `Nice=5`, so its render subprocess
+yields inside the house cores), snowd, lightsd, portraitd, soloist,
 xmas-music, pipewire, pipewire-pulse, wireplumber, filter-chain.
-sway and wayvnc are pinned by `taskset -c 3` in `~/kiosk/start-sway.sh`
+sway and wayvnc are pinned by `taskset -c 2-3` in `~/kiosk/start-sway.sh`
 and `~/kiosk/wayvnc-loop.sh` (swaybg inherits from sway). The mule is
 fenced the other way: `~/launch-mule.sh` launches under
-`taskset -c 0-2`, so Chromium can never schedule onto core 3.
-Verified live 2026-12-09: all MainPIDs report Cpus_allowed_list=3,
+`taskset -c 0-1`, so Chromium can never schedule onto the house cores.
+Verified live 2026-12-09: all MainPIDs report Cpus_allowed_list=2-3,
 board cycling, sink at 1.00. This partitions scheduling, not the
 shared memory bus/L2/SD — much better, not hermetic. The hard version
-(`isolcpus=3` in cmdline.txt) is optional and waits for a reboot
+(`isolcpus` in cmdline.txt) is optional and waits for a reboot
 window (batched with the I2C enable). Script backups on the Pi:
 launch-mule.sh.bak_aff, start-sway.sh.bak_aff, wayvnc-loop.sh.bak_aff.
 
