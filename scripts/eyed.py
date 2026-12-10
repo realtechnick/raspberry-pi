@@ -39,21 +39,24 @@ DEVICE = "/dev/video0"
 W, H = 640, 480
 FS = W * H * 2  # YUYV bytes per frame
 
-# Triage thumbnail: 96x60 luma samples.
+# Triage thumbnail: 96x60 luma samples (Y sits at even offsets in YUYV).
 TW, TH = 96, 60
 TIDX = []
 for _ty in range(TH):
     _row = _ty * (H // TH)
     for _tx in range(TW):
         _col = _tx * W // TW
-        TIDY = (_row * W + _col) * 2  # Y sits at even offsets in YUYV
-        TIDX.append(TIDY)
+        TIDX.append((_row * W + _col) * 2)
 
-CHANGE_HI = 7.0    # mean abs luma diff that counts as "scene changed"
-SETTLE_LO = 3.0    # diff below this counts as "holding still"
-SETTLE_NEED = 8    # consecutive still frames (~0.5 s at 15 fps) to fire
+# Trigger tuning (EMA-smoothed luma diffs, 0-255 scale). v1.1 values are
+# provisional; eyed.log records transitions + motion peaks for calibration.
+CHANGE_HI = 3.0    # frame-to-frame motion that counts as "something moved"
+SETTLE_LO = 1.2    # motion below this counts as "holding still"
+SETTLE_NEED = 8    # consecutive still frames (~0.5 s at 15 fps) to settle
 ACTIVE_MAX = 225   # give up on an unsettled scene after ~15 s
 COOLDOWN = 45      # frames ignored after a capture (~3 s)
+NEW_SCENE = 4.0    # settled scene must differ from the pre-activity
+                   # scene by at least this, or it was just a removal
 BLUR_THRESH = 12.0  # provisional edge-energy floor; calibrate from logs
 DUPE_WINDOW = 90   # seconds: same barcode will not re-fire inside this
 CARD_HOLD = 20     # seconds the feedback card stays up
@@ -79,6 +82,117 @@ def thumb(frame):
 
 def mean_diff(a, b):
     return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+
+class Trigger:
+    """Change-then-settle state machine over EMA-smoothed thumbs.
+
+    Motion is measured frame-to-frame (current smoothed thumb vs the
+    previous one); the capture gate compares the settled scene against
+    the scene as it was BEFORE the activity started, and also against
+    the remembered pre-placement scene - so taking the item away again
+    (the counter returning to how it looked empty) never fires.
+    """
+
+    def __init__(self):
+        self.ema = None          # smoothed current thumb
+        self.prev_ema = None     # smoothed previous thumb
+        self.baseline = None     # scene while calm (rolling)
+        self.scene_before = None  # baseline snapshot when activity began
+        self.last_empty = None   # scene_before of the most recent capture
+        self.mode = "idle"       # idle | active | cooldown
+        self.settle = 0
+        self.active_frames = 0
+        self.cool = 0
+        self.peak = 0.0          # motion peak this second (diagnostics)
+        self.peak_ts = 0.0
+
+    def reset(self):
+        self.ema = None
+        self.prev_ema = None
+        self.baseline = None
+        self.mode = "idle"
+        self.settle = 0
+        self.active_frames = 0
+
+    def feed(self, raw):
+        """Feed one raw thumb; return True exactly once per capture."""
+        if self.ema is None:
+            self.ema = raw
+            self.prev_ema = raw
+            self.baseline = raw
+            return False
+        self.prev_ema = self.ema
+        # EMA alpha 0.5: halves sensor-grain noise, one frame of lag.
+        self.ema = bytes((a + b) // 2 for a, b in zip(self.ema, raw))
+        motion = mean_diff(self.ema, self.prev_ema)
+
+        now = time.time()
+        if motion > self.peak:
+            self.peak = motion
+        if now - self.peak_ts >= 1.0:
+            if self.peak > 1.0:
+                log(f"motion peak {self.peak:.2f} mode={self.mode}")
+            self.peak = 0.0
+            self.peak_ts = now
+
+        if self.mode == "idle":
+            if motion > CHANGE_HI:
+                self.mode = "active"
+                self.scene_before = self.baseline
+                self.active_frames = 1
+                self.settle = 0
+                log(f"active (motion {motion:.2f})")
+            elif motion < SETTLE_LO:
+                self.baseline = self.ema  # absorb slow light drift
+            return False
+
+        if self.mode == "active":
+            self.active_frames += 1
+            if motion < SETTLE_LO:
+                self.settle += 1
+            else:
+                self.settle = 0
+            if self.settle >= SETTLE_NEED:
+                scene_diff = mean_diff(self.ema, self.scene_before)
+                self.mode = "cooldown"
+                self.cool = COOLDOWN
+                self.baseline = self.ema
+                if scene_diff < NEW_SCENE:
+                    log(f"settled but scene ~unchanged "
+                        f"(diff {scene_diff:.2f}) - no capture")
+                    return False
+                if (self.last_empty is not None
+                        and mean_diff(self.ema, self.last_empty) < NEW_SCENE):
+                    log("settled back at the pre-placement scene "
+                        "(item removed) - no capture")
+                    return False
+                log(f"settled, new scene (diff {scene_diff:.2f}) - CAPTURE")
+                self.last_empty = self.scene_before
+                return True
+            if self.active_frames > ACTIVE_MAX:
+                log("active timeout - back to idle")
+                self.baseline = self.ema
+                self.mode = "idle"
+            return False
+
+        # cooldown: normally just a refractory period, but real motion
+        # ends it early - a fresh placement must never be eaten by the
+        # previous capture's cooldown. The scene gates in "active"
+        # keep the early exit honest (a retreating hand settles back
+        # to the scene_before and is suppressed there).
+        if motion > CHANGE_HI:
+            self.mode = "active"
+            self.scene_before = self.baseline
+            self.active_frames = 1
+            self.settle = 0
+            log(f"cooldown cut short by motion {motion:.2f} - active")
+            return False
+        self.cool -= 1
+        if self.cool <= 0:
+            self.baseline = self.ema
+            self.mode = "idle"
+        return False
 
 
 def mule_running():
@@ -286,13 +400,9 @@ def start_stream():
 
 def run():
     os.makedirs(SPOOL, exist_ok=True)
-    log("eyed starting (cores 0-1 by unit, mule-yielding)")
+    log("eyed v1.1 starting (cores 0-1 by unit, mule-yielding)")
     proc = None
-    baseline = None
-    mode = "idle"          # idle | active | cooldown
-    settle = 0
-    active_frames = 0
-    cool = 0
+    trig = Trigger()
     mule = False
     frame_no = 0
 
@@ -307,8 +417,7 @@ def run():
         if proc is None:
             try:
                 proc = start_stream()
-                baseline = None
-                mode = "idle"
+                trig.reset()
                 log("stream up")
             except Exception as e:
                 log(f"stream start failed: {e}")
@@ -338,49 +447,12 @@ def run():
                 mule = m
                 log("mule detected - yielding" if mule
                     else "mule gone - resuming")
-                baseline = None
-                mode = "idle"
+                trig.reset()
         if mule:
             continue
 
-        t = thumb(frame)
-        if baseline is None:
-            baseline = t
-            continue
-        d = mean_diff(t, baseline)
-
-        if mode == "idle":
-            if d > CHANGE_HI:
-                mode = "active"
-                active_frames = 1
-                settle = 0
-            else:
-                baseline = t  # rolling baseline absorbs slow light drift
-        elif mode == "active":
-            active_frames += 1
-            if d < SETTLE_LO:
-                settle += 1
-            else:
-                settle = 0
-            if settle >= SETTLE_NEED:
-                mode = "cooldown"
-                cool = COOLDOWN
-                if mean_diff(t, baseline) < CHANGE_HI:
-                    # Scene settled back to how it looked before the
-                    # activity (item removed / passed through): the
-                    # watcher only captures NEW scenes.
-                    log("scene returned to baseline - no capture")
-                else:
-                    handle_capture(frame, "settle")
-                baseline = t
-            elif active_frames > ACTIVE_MAX:
-                baseline = t
-                mode = "idle"
-        elif mode == "cooldown":
-            cool -= 1
-            if cool <= 0:
-                baseline = t
-                mode = "idle"
+        if trig.feed(thumb(frame)):
+            handle_capture(frame, "settle")
 
 
 if __name__ == "__main__":
