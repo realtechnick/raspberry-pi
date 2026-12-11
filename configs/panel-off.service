@@ -1,0 +1,6 @@
+[Unit]
+Description=Panel off for the night (23:00, Kelsie's bedtime)
+
+[Service]
+Type=oneshot
+ExecStart=/home/technick/board/panel_off.sh
