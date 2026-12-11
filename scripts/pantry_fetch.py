@@ -7,9 +7,11 @@ Alert philosophy (Boss, 2026-11-28): no raw stock counts. Only:
   actually needs — matched by name against the plan's title/details.
 - use_soon: items with an exp_date within the next 7 days (or past),
   still in stock — soonest first.
-- forgotten: one pick per day, rotated deterministically, from
-  in-stock freezer items untouched for 10+ days — the deep-storage
-  things the household may have forgotten it owns.
+- forgotten: three picks per day, rotated deterministically as a
+  daily window through the pool, from in-stock freezer items
+  untouched for 10+ days — the deep-storage things the household
+  may have forgotten it owns. (Boss, 2026-12-11: at least three
+  forgotten items on the board, not one.)
 
 Usage: pantry_fetch.py > pantry.json
 """
@@ -78,12 +80,16 @@ def main():
                 or "ravioli" in t or "dumpling" in t)
 
     pool.sort(key=lambda r: 0 if prepared(r) else 1)
-    forgotten = None
+    forgotten = []
     if pool:
-        pick = pool[today.timetuple().tm_yday % len(pool)]
-        days = (today - date.fromisoformat(pick["last_mention"])).days
-        forgotten = {"item": pick["item"], "location": pick["location"],
-                     "days": days}
+        start = (today.timetuple().tm_yday * 3) % len(pool)
+        for i in range(min(3, len(pool))):
+            pick = pool[(start + i) % len(pool)]
+            days = (today - date.fromisoformat(
+                pick["last_mention"])).days
+            forgotten.append({"item": pick["item"],
+                              "location": pick["location"],
+                              "days": days})
 
     data = {
         "generated": today.isoformat(),
