@@ -45,8 +45,11 @@ HOME = os.path.expanduser("~")
 BOARD = os.path.join(HOME, "board", "board.py")
 BOARD_PNG = os.path.join(HOME, "board", "board.png")
 LOG = os.path.join(HOME, "board", "boardd.log")
+HL_NOW = os.path.join(HOME, "board", "hl_now")
+TICK = os.path.join(HOME, "announce", "tick.wav")
 XDG_DIRS = ["/run/user/1000", "/tmp/gui-xdg"]
 SWAP_LOCK = threading.Lock()
+_hl_state = {"primed": False, "label": ""}
 
 
 def log(msg):
@@ -161,6 +164,56 @@ def do_swap(path=BOARD_PNG, settle=0.8):
                     pass
 
 
+def output_active():
+    """Is the panel output actually on? A tick for a dark panel is
+    a sound effect for nobody. Fail quiet: any doubt, no tick."""
+    try:
+        out = subprocess.run(["swaymsg", "-t", "get_outputs"],
+                             env=sway_env(), capture_output=True,
+                             text=True, timeout=5)
+        return any(o.get("active")
+                   for o in json.loads(out.stdout or "[]"))
+    except Exception:
+        return False
+
+
+def tick_check():
+    """A little sound when the day timeline's highlight bar moves
+    to a different task (Boss, 2026-12-10). board.py publishes the
+    highlighted row's label to ~/board/hl_now on every render; this
+    runs after a successful full cycle and compares. The move is
+    recorded even when the tick itself is gated off (panel dark,
+    an announcement owns the screen, Spotify playing), so a stale
+    move never dings late. The first read after boardd starts only
+    primes the state - no tick for wherever the bar already sits."""
+    try:
+        label = open(HL_NOW).read().strip()
+    except Exception:
+        return
+    prev = _hl_state["label"]
+    _hl_state["label"] = label
+    if not _hl_state["primed"]:
+        _hl_state["primed"] = True
+        return
+    if not label or not prev or label == prev:
+        return
+    if not output_active():
+        return
+    imgs = swaybg_images()
+    if imgs and not all(daemon_owned(p) for _, p in imgs):
+        return
+    st = np_state()
+    if st is False or (isinstance(st, dict) and st.get("playing")):
+        return
+    try:
+        subprocess.Popen(["pw-play", TICK],
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+        log(f"hl tick: {prev!r} -> {label!r}")
+    except Exception:
+        pass
+
+
 def full_cycle():
     if pulse_running():
         return
@@ -174,6 +227,8 @@ def full_cycle():
         log("render FAILED rc=%d: %s" % (r.returncode,
             err[-1] if err else "no stderr"))
     do_swap()
+    if r.returncode == 0:
+        tick_check()
 
 
 SOLOIST = os.path.join(HOME, "soloist", "soloist")
