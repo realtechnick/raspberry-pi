@@ -1,0 +1,6 @@
+[Unit]
+Description=Panel on for the day (08:00)
+
+[Service]
+Type=oneshot
+ExecStart=/home/technick/board/panel_on.sh
