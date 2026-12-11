@@ -2068,8 +2068,22 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                                      box_top + box_h],
                                     radius=6,
                                     fill=CRIMSON if xmas else OLIVE)
+            # Done styling (Maddy's spec, relayed by Boss 2026-12-10):
+            # a completed task stays on the board, gently faded to
+            # ~0.9 opacity and struck through with a thin line; the
+            # green COMPLETED pill stays as the status marker. The
+            # fade blends the row's ink colors 10% toward the row's
+            # own background (paper, or the highlight panel).
+            row_bg = PANEL_DEEP if i == hl else PAPER
+
+            def faded(c):
+                if not done:
+                    return c
+                return tuple(round(c[k] + (row_bg[k] - c[k]) * 0.10)
+                             for k in range(3))
+
             d.rounded_rectangle([MX + 56, y + 49, MX + 356, y + 115], radius=33,
-                                fill=PANEL_DEEP if i != hl else PILL_HL,
+                                fill=faded(PANEL_DEEP if i != hl else PILL_HL),
                                 outline=LINE, width=2)
             if done:
                 # a completed row says so on its pill, in a green
@@ -2090,29 +2104,41 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                    s_t, font=f_t, fill=DAY_SH)
             d.text((MX + 206 - (bb[0] + bb[2]) / 2,
                     y + 82 - (bb[1] + bb[3]) / 2),
-                   s_t, font=f_t, fill=c_t)
+                   s_t, font=f_t, fill=faded(c_t))
             f_pl = font(38, rounded=True)
             pw = (d.textlength(place, font=f_pl) + 40) if place else 0
             f_tt = fit(title, T_TITLE,
                        MW - 448 - (pw + 16 if pw else 0), rounded=True)
-            text(MX + 392, y + 26, title, f_tt, INK, sh=DAY_SH,
+            text(MX + 392, y + 26, title, f_tt, faded(INK), sh=DAY_SH,
                  so=DAY_SO)
+            if done:
+                tb = d.textbbox((MX + 392, y + 26), title, font=f_tt)
+                cy = (tb[1] + tb[3]) // 2
+                tw = d.textlength(title, font=f_tt)
+                d.line([MX + 386, cy, MX + 398 + tw, cy],
+                       fill=faded(INK), width=5)
             if place:
                 tb = d.textbbox((0, 0), title, font=f_tt)
                 px = MX + 392 + d.textlength(title, font=f_tt) + 16
                 pcy = y + 26 + (tb[1] + tb[3]) / 2
                 d.rounded_rectangle([px, pcy - 27, px + pw, pcy + 27],
-                                    radius=27, fill=PLACE_BG)
+                                    radius=27, fill=faded(PLACE_BG))
                 pb = d.textbbox((0, 0), place, font=f_pl)
                 d.text((px + pw / 2 - (pb[0] + pb[2]) / 2 + 2,
                         pcy - (pb[1] + pb[3]) / 2 + 2),
                        place, font=f_pl, fill=DAY_SH)
                 d.text((px + pw / 2 - (pb[0] + pb[2]) / 2,
                         pcy - (pb[1] + pb[3]) / 2),
-                       place, font=f_pl, fill=(240, 244, 232))
-            text(MX + 392, y + 104, note,
-                 fit(note, T_BODY, MW - 448, rounded=False, bold=False),
-                 SOFT, sh=DAY_SH, so=DAY_SO)
+                       place, font=f_pl, fill=faded((240, 244, 232)))
+            f_nt = fit(note, T_BODY, MW - 448, rounded=False, bold=False)
+            text(MX + 392, y + 104, note, f_nt, faded(SOFT), sh=DAY_SH,
+                 so=DAY_SO)
+            if done and note:
+                nb = d.textbbox((MX + 392, y + 104), note, font=f_nt)
+                cy = (nb[1] + nb[3]) // 2
+                nw = d.textlength(note, font=f_nt)
+                d.line([MX + 386, cy, MX + 398 + nw, cy],
+                       fill=faded(SOFT), width=4)
             y += rh
         ry = M
         pan = pantry_alerts()
