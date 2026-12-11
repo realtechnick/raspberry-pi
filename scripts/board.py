@@ -1612,18 +1612,42 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     # theme: full-strength black under dark ink on pale panels
     # read as a heavy ghost (Boss, 2026-12-01). Dark theme keeps
     # the standard shadow -- it sits on dark panels already.
-    DAY_SH = (0, 0, 0, 18) if theme == "light" else SHADOW
+    # 2026-12-11: the alpha is REAL now (see _shadow_text) -- on
+    # the RGB canvas it was ignored for weeks, so the "alpha 18"
+    # day shadow actually drew solid black and read as a bold
+    # ghost on the day list, the weather box and the footer
+    # (Boss). 56 is a true soft shadow on paper.
+    DAY_SH = (0, 0, 0, 56) if theme == "light" else SHADOW
     DAY_SO = (2, 2) if theme == "light" else (3, 4)
+
+    def _shadow_text(x, y, s, f, shc, ox, oy):
+        """One text shadow pass with real alpha, composited
+        through a small RGBA tile (ImageDraw on the RGB canvas
+        drops a fill's alpha entirely)."""
+        if shc[3] >= 255:
+            d.text((x + ox, y + oy), s, font=f, fill=shc)
+            return
+        bb = d.textbbox((0, 0), s, font=f)
+        tile = Image.new("RGBA",
+                         (bb[2] - bb[0] + ox + 4,
+                          bb[3] - bb[1] + oy + 4), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tile)
+        td.text((ox - bb[0] + 2, oy - bb[1] + 2), s, font=f,
+                fill=shc)
+        img.paste(tile, (int(x + bb[0]) - 2, int(y + bb[1]) - 2),
+                  tile)
 
     def text(x, y, s, f, fill=INK, sh=None, so=None):
         ox, oy = (3, 4) if so is None else so
-        d.text((x + ox, y + oy), s, font=f,
-               fill=SHADOW if sh is None else sh)
+        _shadow_text(x, y, s, f, SHADOW if sh is None else sh,
+                     ox, oy)
         d.text((x, y), s, font=f, fill=fill)
 
-    def centered(cx, y, s, f, fill=INK):
+    def centered(cx, y, s, f, fill=INK, sh=None, so=None):
         w = d.textlength(s, font=f)
-        d.text((cx - w / 2 + 3, y + 4), s, font=f, fill=SHADOW)
+        ox, oy = (3, 4) if so is None else so
+        _shadow_text(cx - w / 2, y, s, f,
+                     SHADOW if sh is None else sh, ox, oy)
         d.text((cx - w / 2, y), s, font=f, fill=fill)
 
     def stitched(x, y, w, h, inset=28, color=CREAM, radius=34):
@@ -1772,7 +1796,8 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
             vt += f" \u00b7 memory available {avail} MB"
         if temp:
             vt += f" \u00b7 cpu {temp:.0f}\u00b0C"
-        centered(W / 2, H - 76, vt, font(32), SOFT)
+        centered(W / 2, H - 76, vt, font(32), SOFT, sh=DAY_SH,
+                 so=DAY_SO)
         img = Image.alpha_composite(img.convert("RGBA"),
                                     over).convert("RGB")
         night_tint(img, theme).save(OUT)
@@ -1819,14 +1844,15 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     gap = (ph_h - (hc + hw + hd)) / 4
     y = M + gap
     gx = LX + (LW - (cw + 18 + aw)) / 2
-    text(gx, y - tc, clock, f_c, OLIVE)
+    text(gx, y - tc, clock, f_c, OLIVE, sh=DAY_SH, so=DAY_SO)
     # AM/PM sits on the same ink bottom as the time (Boss, 2026-11-29)
     ab = d.textbbox((0, 0), ampm, font=f_a)
-    text(gx + cw + 18, y + hc - ab[3], ampm, f_a, SAGE_DEEP)
+    text(gx + cw + 18, y + hc - ab[3], ampm, f_a, SAGE_DEEP,
+         sh=DAY_SH, so=DAY_SO)
     y += hc + gap
-    centered(LX + LW / 2, y - tw, wk, f_w, INK)
+    centered(LX + LW / 2, y - tw, wk, f_w, INK, sh=DAY_SH, so=DAY_SO)
     y += hw + gap
-    centered(LX + LW / 2, y - td, dt, f_d, SOFT)
+    centered(LX + LW / 2, y - td, dt, f_d, SOFT, sh=DAY_SH, so=DAY_SO)
 
     # ---------- LEFT: weather ----------
     wy = M + ph_h + 44
@@ -1839,18 +1865,20 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
 
     f_wp = font(T_SMALL, rounded=True)
     text(inkx(LX + 44, "WYOMING, PA", f_wp), wy + 26, "WYOMING, PA",
-         f_wp, SOFT)
+         f_wp, SOFT, sh=DAY_SH, so=DAY_SO)
     if wx:
         # temp + condition centered under the WYOMING label, shifted
         # right off the panel edge (Boss, 2026-11-29)
         f_tmp = font(148, rounded=True)
-        centered(LX + 215, wy + 66, f"{wx[0]}°", f_tmp, SAGE_DEEP)
+        centered(LX + 215, wy + 66, f"{wx[0]}°", f_tmp, SAGE_DEEP,
+                 sh=DAY_SH, so=DAY_SO)
         f_cd = font(T_BODY, rounded=True, bold=False)
-        centered(LX + 215, wy + 228, wx[1], f_cd, INK)
+        centered(LX + 215, wy + 228, wx[1], f_cd, INK, sh=DAY_SH,
+                 so=DAY_SO)
         hilo = f"Hi {wx[2]}° · Lo {wx[3]}°"
         f_hl = fit(hilo, T_BODY, 330, rounded=True, bold=False)
         text(LX + LW - 42 - d.textlength(hilo, font=f_hl), wy + 228,
-             hilo, f_hl, SOFT)
+             hilo, f_hl, SOFT, sh=DAY_SH, so=DAY_SO)
         if len(wx) > 7:
             night = False
             if wx[4] and wx[5]:
@@ -1859,8 +1887,10 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                            art_kind(wx[6]), night, wx[7] >= 12)
     else:
         f_tmp = font(148, rounded=True)
-        centered(LX + 215, wy + 66, "--°", f_tmp, SAGE_DEEP)
-        text(LX + 46, wy + 224, "Weather unavailable", font(50), SOFT)
+        centered(LX + 215, wy + 66, "--°", f_tmp, SAGE_DEEP,
+                 sh=DAY_SH, so=DAY_SO)
+        text(LX + 46, wy + 224, "Weather unavailable", font(50), SOFT,
+             sh=DAY_SH, so=DAY_SO)
 
     # ---------- LEFT: portrait ----------
     # Leather backing, photo stitched on (Boss, 2026-11-29).
@@ -2356,9 +2386,9 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
             else:
                 f_t, s_t, c_t = font(f_done, rounded=True), "ANYTIME", SOFT
             bb = d.textbbox((0, 0), s_t, font=f_t)
-            d.text((MX + p_cx - (bb[0] + bb[2]) / 2 + 2,
-                    y + p_cy - (bb[1] + bb[3]) / 2 + 2),
-                   s_t, font=f_t, fill=DAY_SH)
+            _shadow_text(MX + p_cx - (bb[0] + bb[2]) / 2,
+                         y + p_cy - (bb[1] + bb[3]) / 2,
+                         s_t, f_t, DAY_SH, 2, 2)
             d.text((MX + p_cx - (bb[0] + bb[2]) / 2,
                     y + p_cy - (bb[1] + bb[3]) / 2),
                    s_t, font=f_t, fill=c_t)
@@ -2381,9 +2411,9 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 d.rounded_rectangle([px, pcy - pl_half, px + pw, pcy + pl_half],
                                     radius=pl_half, fill=faded(PLACE_BG))
                 pb = d.textbbox((0, 0), place, font=f_pl)
-                d.text((px + pw / 2 - (pb[0] + pb[2]) / 2 + 2,
-                        pcy - (pb[1] + pb[3]) / 2 + 2),
-                       place, font=f_pl, fill=DAY_SH)
+                _shadow_text(px + pw / 2 - (pb[0] + pb[2]) / 2,
+                             pcy - (pb[1] + pb[3]) / 2,
+                             place, f_pl, DAY_SH, 2, 2)
                 d.text((px + pw / 2 - (pb[0] + pb[2]) / 2,
                         pcy - (pb[1] + pb[3]) / 2),
                        place, font=f_pl, fill=faded((240, 244, 232)))
@@ -2444,8 +2474,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 fo = [fo]
             for fi in fo[:3]:
                 plines.append((f"Forgotten: {fi['item']} — "
-                               f"{fi['location'].lower()} · "
-                               f"{fi['days']} days untouched",
+                               f"{fi['location'].lower()}",
                                (240, 244, 232)))
             us = pan.get("use_soon") or []
             if us and len(plines) < 5:
@@ -2562,7 +2591,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 do.ellipse([gx - r, H - 30, gx + r, H + 16],
                            fill=(252, 252, 250, 235))
     fw = font(32, rounded=True)
-    centered(W / 2, H - 76, vt, fw, SOFT)
+    centered(W / 2, H - 76, vt, fw, SOFT, sh=DAY_SH, so=DAY_SO)
     img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
     img = night_tint(img, theme)
     # theme_now is the board's theme contract, written on EVERY
