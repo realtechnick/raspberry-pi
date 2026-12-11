@@ -388,6 +388,34 @@ def day_title():
     return (o or {}).get("title") or "Saturday \u2014 Leftovers & recovery"
 
 
+def current_hl(rows, now):
+    """Index of the schedule row the highlight sits on: the most
+    recent timed slot that has started, or the first timed slot
+    before anything has started; -1 when no row is timed. Untimed
+    rows never light, and an unparseable time (e.g. the literal
+    "ANYTIME" in the time field) counts as untimed - it must never
+    kill the render (2026-12-06 freeze)."""
+    now_min = now.hour * 60 + now.minute
+    hl = -1
+    first_timed = -1
+    for i, (t, _t2, _n2, _p2, _d2) in enumerate(rows):
+        if not t:
+            continue
+        try:
+            hh, mm = t.replace(" AM", "").replace(" PM", "").split(":")
+            mins = (int(hh) % 12) * 60 + int(mm) \
+                + (720 if t.endswith("PM") else 0)
+        except ValueError:
+            continue
+        if first_timed < 0:
+            first_timed = i
+        if now_min >= mins:
+            hl = i
+    if hl < 0:
+        hl = first_timed
+    return hl
+
+
 BUILTIN_DINNER = {
     "dish": "Leftovers, plated",
     "menu": ["Turkey & gravy, reheated", "Mashed potatoes, encore",
@@ -1146,6 +1174,18 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     now = datetime.now()
     if recipe is None:
         recipe = 17 <= now.hour < 20
+    # Publish the highlighted row's label for boardd, which plays a
+    # little tick when the day timeline's bar moves to a different
+    # task (Boss, 2026-12-10). Written here, before the layout
+    # branches, so recipe and page renders keep it fresh too. Never
+    # fatal: a state file must not be able to kill a render.
+    try:
+        _rows = day_schedule()
+        _hl = current_hl(_rows, now)
+        with open(os.path.join(HOME, "board", "hl_now"), "w") as fh:
+            fh.write(_rows[_hl][1] if 0 <= _hl < len(_rows) else "")
+    except Exception:
+        pass
 
     # --- linen ground: an 8px weave cell (warp/weft shading) tiled into
     # a 240px tile with slubs and fibre flecks, then tiled over the page ---
@@ -2001,31 +2041,9 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         d.line([MX + 56, M + 222, MX + MW - 56, M + 222], fill=LINE, width=4)
         d.line([MX + 56, M + 234, MX + MW - 56, M + 234], fill=LINE, width=2)
         y = M + 272
-        # the highlight follows the listed times: it sits on the
-        # most recent slot that has started, or on the first timed
-        # slot before anything has started; anytime rows never light
-        now_min = now.hour * 60 + now.minute
-        hl = -1
-        first_timed = -1
-        for i, (t, _t2, _n2, _p2, _d2) in enumerate(day_schedule()):
-            if not t:
-                continue
-            try:
-                hh, mm = t.replace(" AM", "").replace(" PM", "").split(":")
-                mins = (int(hh) % 12) * 60 + int(mm) \
-                    + (720 if t.endswith("PM") else 0)
-            except ValueError:
-                # an unparseable time (e.g. the literal "ANYTIME" in
-                # the time field) is an untimed row: it never lights
-                # and must never kill the render (2026-12-06 freeze)
-                continue
-            if first_timed < 0:
-                first_timed = i
-            if now_min >= mins:
-                hl = i
-        if hl < 0:
-            hl = first_timed
+        # the highlight follows the listed times (see current_hl)
         rows = day_schedule()
+        hl = current_hl(rows, now)
         # rows must END inside the panel, not just start there:
         # the old budget (1720 // n, floored at 176) let the last
         # rows fall off the bottom from 10 rows up -- the 11-item
