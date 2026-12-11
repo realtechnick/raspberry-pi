@@ -789,6 +789,12 @@ def now_playing():
             return None
         if not st.get("is_active"):
             return None
+        if st.get("status") == "paused" and os.path.exists(
+                os.path.join(HOME, "board", "np_yield")):
+            # Boss's pause timeout (2026-12-11): boardd publishes
+            # np_yield when a pause runs over five minutes - the
+            # portrait slot belongs to the avatar again
+            return None
         item = st.get("item") or {}
         dec = item.get("decorations") or {}
         title = (dec.get("identity") or {}).get("name")
