@@ -586,8 +586,12 @@ section hides and the grounding box is just air at the bottom.
   "generated": "2026-11-28",
   "use_soon":   [{"item": "Garlic hummus", "exp_date": "2026-11-21"}],
   "meal_flags": [{"when": "Tonight", "item": "Sesame oil", "status": "low"}],
-  "forgotten":  {"item": "Brown butter mushroom ravioli",
-                 "location": "Chest freezer", "days": 17}
+  "forgotten":  [{"item": "Brown butter mushroom ravioli",
+                  "location": "Chest freezer", "days": 17},
+                 {"item": "Pork soup dumplings",
+                  "location": "Chest freezer", "days": 24},
+                 {"item": "Chicken stock",
+                  "location": "Kitchen freezer", "days": 31}]
 }
 ```
 
@@ -599,17 +603,23 @@ Alert philosophy (Boss, 2026-11-28): **no raw stock counts.** Only:
 - **Use soon** (gold): status not `out` and `exp_date` within the
   next 7 days or past. Rendered with "past its date" / "today" /
   "by <date>". Only the soonest is shown, "+N more" if there are
-  others.
-- **Forgotten** (normal ink): one pick per day from in-stock
-  **freezer** items untouched (`last_mention`) for 10+ days,
-  prepared/frozen types ranked first, rotated deterministically by
-  day-of-year so it never nags the same item two days running.
-  Rendered "Forgotten: <item> — <location> · <days> days untouched";
-  wraps to a second line at full size when long.
+  others. Yields its line when meal flags + forgotten already fill
+  the box (see Rendering).
+- **Forgotten** (normal ink): **three picks per day** (Boss,
+  2026-12-11 — was one) from in-stock **freezer** items untouched
+  (`last_mention`) for 10+ days, prepared/frozen types ranked
+  first, rotated deterministically as a daily window through the
+  pool (start = day-of-year × 3) so the set changes daily and
+  cycles the whole pool. Rendered one line each:
+  "Forgotten: <item> — <location> · <days> days untouched"
+  (fit-shrunk to a single line when long; pre-2026-12-11 files
+  with a single dict are still accepted and wrapped).
 
 Rendering: the lines live in the pantry's own box (§2.1), header
-42px; lines 54px, step 70, max 3 lines (meal flags first, then
-use-soon, then forgotten).
+42px; up to **5 lines** — meal flags first, then the three
+forgotten, then use-soon if a line remains. Three or fewer lines
+render at 54px, step 70; four or five tighten to 48px, step 58 so
+they still fit the ~400px box.
 
 Refresh: two silent scheduled jobs on Secundo's side
 (`pantry-board-refresh-am` ≈10:05, `pantry-board-refresh-pm` ≈18:05
