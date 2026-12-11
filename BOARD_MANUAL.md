@@ -796,6 +796,7 @@ whenever the Pi is booted; there is nothing to start by hand.
 | `season_override` | pack name (e.g. `christmas`) | Season pack (§3.1); prefer `set_season.sh` so pack extras (music) follow |
 | `recipe_override` | `on` / `off` | Beats the 17:00–20:00 window |
 | `page_override` | `inventory` | Renders the Inventory Overview page (§2.5) instead of the main board |
+| `portrait_override` | `off` | Removes the Secundo portrait panel (§2.1) — portrait AND now-playing swap — leaving plain linen (Kelsie, 2026-12-11). The living-portrait overlay (`portraitd.service`) is also disabled while this is in effect |
 | `pantry.json` | see §4.3 | The pantry section's data |
 | `inventory.json` | see §2.5 | The Inventory Overview page's data |
 
