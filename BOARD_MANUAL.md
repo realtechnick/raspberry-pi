@@ -386,7 +386,17 @@ garlands with berries and gold baubles on the green panels, the
 recipe card, and as a frame around the portrait print (gold star on
 top); bauble bullets in the dinner box; a crimson current-row bar;
 falling snow; snow drifts along the bottom edge (light theme only —
-the night tint would turn them peach). Headers and dish names set in
+the night tint would turn them peach). **Garland art v2 (2026-12-11):**
+the garlands are layered needle boughs built on RGBA tiles in
+render() (`_bough`): cast shadow, slim foliage mass, wide-fan needle
+layers (deep → mid → fresh, theme-keyed greens — brighter by day),
+all-angle body texture, pale tips, and shaded-sphere ornaments
+(`_sphere`: gold baubles, holly berry clusters) with warm glow dots
+(`_glow`) woven in. Panel-top bands run a shorter droop so they
+clear the panel headers. Two bough swags span the frame top
+(`top_garland()`), following the string lights' own spans and sag
+exactly, so lightsd's live bulbs nestle into the foliage — the
+strands themselves are unchanged. Headers and dish names set in
 **Mountains of Christmas** (in `assets/fonts/`, installed to
 `~/.local/share/fonts/` like Nunito); `font(..., display=True)`
 returns that face **only while the pack is active** and falls back to
