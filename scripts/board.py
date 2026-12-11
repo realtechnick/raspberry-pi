@@ -2436,8 +2436,19 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
             for fl in (pan.get("meal_flags") or [])[:2]:
                 plines.append((f"{fl['when']}: {fl['item']} is "
                                f"{fl['status']}", (240, 205, 150)))
+            # forgotten items next, three of them (Boss, 2026-12-11:
+            # at least three in the box, not the old one-a-day pick);
+            # legacy pantry.json files carried a single dict -- wrap
+            fo = pan.get("forgotten") or []
+            if isinstance(fo, dict):
+                fo = [fo]
+            for fi in fo[:3]:
+                plines.append((f"Forgotten: {fi['item']} — "
+                               f"{fi['location'].lower()} · "
+                               f"{fi['days']} days untouched",
+                               (240, 244, 232)))
             us = pan.get("use_soon") or []
-            if us:
+            if us and len(plines) < 5:
                 ed = us[0].get("exp_date") or ""
                 try:
                     edt = datetime.strptime(ed, "%Y-%m-%d").date()
@@ -2454,20 +2465,6 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 if len(us) > 1:
                     s += f" +{len(us) - 1} more"
                 plines.append((s, (240, 205, 150)))
-            fo = pan.get("forgotten")
-            if fo:
-                f54 = font(54, rounded=True, bold=False)
-                whole = (f"Forgotten: {fo['item']} — "
-                         f"{fo['location'].lower()} · "
-                         f"{fo['days']} days untouched")
-                if d.textlength(whole, font=f54) <= RW - 112:
-                    plines.append((whole, (240, 244, 232)))
-                else:
-                    plines.append((f"Forgotten: {fo['item']}",
-                                   (240, 244, 232)))
-                    plines.append((f"{fo['location'].lower()} · "
-                                   f"{fo['days']} days untouched",
-                                   (240, 244, 232)))
         ry += gh + 36
         dh = 700 if show_pan else H - M - ry
         panel(RX, ry, RW, dh, SAGE_T, SAGE_B, radius=48,
@@ -2520,11 +2517,28 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
             else:
                 text(RX + 124, ry + 40, "PANTRY \u2014 NEEDS A LOOK",
                      font(50, display=True), (238, 243, 228))
-                py_ = ry + 136
-                for s, c in plines[:3]:
-                    text(RX + 56, py_, s,
-                         fit(s, 54, RW - 112, rounded=True, bold=False), c)
-                    py_ += 70
+                # up to 5 lines (Boss, 2026-12-11: three forgotten
+                # items guaranteed room); past 3 lines the box
+                # tightens -- smaller type, closer step -- so five
+                # still fit the ~400px box
+                shown = plines[:5]
+                if len(shown) <= 3:
+                    py_, pitch, base = ry + 136, 70, 54
+                else:
+                    py_, pitch, base = ry + 118, 58, 48
+                # one size for the whole block: fit the longest
+                # line once, so sibling lines never render at
+                # mismatched sizes (same rule as the daypart block)
+                ls = base
+                while ls > 34 and any(
+                        d.textlength(s, font=font(ls, rounded=True,
+                                                  bold=False)) > RW - 112
+                        for s, _c in shown):
+                    ls -= 2
+                f_box = font(ls, rounded=True, bold=False)
+                for s, c in shown:
+                    text(RX + 56, py_, s, f_box, c)
+                    py_ += pitch
     avail, temp = vitals()
     vt = "musepi \u00b7 main board v0.5"
     if avail: vt += f" \u00b7 memory available {avail} MB"
