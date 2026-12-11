@@ -567,6 +567,14 @@ static bool foreign_swaybg(void) {
 }
 
 static bool np_active(void) {
+    /* Boss's pause timeout (2026-12-11): boardd publishes
+       ~/board/np_yield when a pause runs over five minutes; the
+       portrait slot is ours again until the file clears. */
+    char ypath[512];
+    snprintf(ypath, sizeof(ypath), "%s/board/np_yield",
+             getenv("HOME"));
+    if (access(ypath, F_OK) == 0)
+        return false;
     char cmd[512];
     snprintf(cmd, sizeof(cmd), "%s/soloist/soloist ctl now "
              "--json 2>/dev/null", getenv("HOME"));
