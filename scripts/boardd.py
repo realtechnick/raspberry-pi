@@ -251,12 +251,68 @@ def np_state():
         if not isinstance(item, dict):
             return None
         return {"uri": item.get("uri") or "",
-                "playing": st.get("status") == "playing"}
+                "playing": st.get("status") == "playing",
+                "active": bool(st.get("is_active"))}
     except Exception:
         return False
 
 
 LOOP_FLAG = os.path.join(HOME, "board", "loop_frozen_by_boardd")
+YIELD = os.path.join(HOME, "board", "np_yield")
+PAUSE_TIMEOUT = 300
+_pause = {"uri": None, "since": None, "yielded": False}
+
+
+def _set_yield(on):
+    try:
+        if on:
+            with open(YIELD, "w") as fh:
+                fh.write(str(int(time.time())))
+        elif os.path.exists(YIELD):
+            os.unlink(YIELD)
+    except Exception:
+        pass
+
+
+def np_display(st):
+    """Display verdict for the portrait slot, from np_state()'s
+    value: 'music' (now-playing card), 'portrait' (the avatar), or
+    'unknown' (a failed read - change nothing).
+
+    Boss's pause timeout (2026-12-11): a track paused for over
+    five minutes gives the slot back to the avatar. Spotify
+    Connect sessions outlive the phone app - an abandoned pause
+    would otherwise hold the board forever, and Boss would have
+    to reconnect the device just to release it. The yield is
+    published as ~/board/np_yield so board.py and portraitd read
+    the same verdict; playing again, a different track, or an
+    unload clears it. A loaded track whose session is already
+    inactive (is_active false - an abandoned Connect device)
+    yields immediately, no timer needed."""
+    if st is False:
+        return "unknown"
+    if st is None:
+        _pause.update(uri=None, since=None, yielded=False)
+        _set_yield(False)
+        return "portrait"
+    if st.get("playing"):
+        _pause.update(uri=st.get("uri"), since=None, yielded=False)
+        _set_yield(False)
+        return "music"
+    if not st.get("active"):
+        _pause.update(uri=None, since=None, yielded=False)
+        _set_yield(False)
+        return "portrait"
+    now = time.time()
+    if _pause["uri"] != st.get("uri") or _pause["since"] is None:
+        _pause.update(uri=st.get("uri"), since=now, yielded=False)
+        _set_yield(False)
+        return "music"
+    if not _pause["yielded"] and now - _pause["since"] >= PAUSE_TIMEOUT:
+        _pause["yielded"] = True
+        _set_yield(True)
+        log("np yield: paused over 5 min - portrait returns")
+    return "portrait" if _pause["yielded"] else "music"
 
 
 def _tunes_pid():
@@ -343,23 +399,30 @@ def main():
                 full_cycle()
                 next_full = (int(time.time()) // 30 + 1) * 30
                 last_tile = time.time()
-                st = np_state() if not page_arg() else None
-                music_gate(st)
-                if isinstance(st, dict):
-                    music = True
-                    last_uri = st.get("uri")
-                    last_playing = st.get("playing")
-                elif st is None:
+                if page_arg():
                     music = False
-                    last_uri = last_playing = None
+                else:
+                    st = np_state()
+                    music_gate(st)
+                    disp = np_display(st)
+                    if disp == "music":
+                        music = True
+                        last_uri = st.get("uri")
+                        last_playing = st.get("playing")
+                    elif disp == "portrait":
+                        music = False
+                        last_uri = last_playing = None
                 continue
             if page_arg():
                 music = False
-                music_gate(np_state())
+                st = np_state()
+                music_gate(st)
+                np_display(st)
             else:
                 st = np_state()
                 music_gate(st)
-                if isinstance(st, dict):
+                disp = np_display(st)
+                if disp == "music":
                     changed = (st.get("uri") != last_uri
                                or st.get("playing") != last_playing)
                     due = st.get("playing") and now - last_tile >= 2
@@ -376,8 +439,10 @@ def main():
                             last_uri = st.get("uri")
                             last_playing = st.get("playing")
                     music = True
-                elif st is None and music:
-                    # playback ended: restore the portrait at once
+                elif disp == "portrait" and music:
+                    # playback ended, the session went inactive, or
+                    # the pause timeout yielded the slot: restore
+                    # the portrait at once
                     music = False
                     last_uri = last_playing = None
                     next_full = 0.0
