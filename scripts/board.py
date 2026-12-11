@@ -2530,11 +2530,11 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     if avail: vt += f" \u00b7 memory available {avail} MB"
     if temp: vt += f" \u00b7 cpu {temp:.0f}\u00b0C"
     if xmas:
-        # ============ christmas frame: garland + snow + drifts ==
-        # (the string lights themselves are lightsd's overlay; the
-        # baked swags below follow their curves so the live bulbs
-        # nestle into the foliage)
-        top_garland()
+        # ============ christmas frame: snow + drifts ============
+        # (no baked garland across the top — Boss, 2026-12-11: the
+        # string lights alone keep the top light and readable.
+        # top_garland() stays in the helpers, unused, in case the
+        # swags are ever wanted back.)
         r5 = random.Random(21)
         for _ in range(380):
             fx, fy = r5.randrange(W), r5.randrange(H)
