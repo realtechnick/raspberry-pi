@@ -1335,6 +1335,193 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         d.line([x + 4, y, x + s - 4, y], fill=PAPER, width=3)
 
     # ---------- season pack helpers: christmas ----------
+    # Garland v2 (Boss, 2026-12-11): layered needle boughs, not
+    # flat discs. Each garland is built on its own RGBA tile: a
+    # soft cast shadow, a dark foliage mass, three needle layers
+    # fanning outward (deep -> mid -> fresh) plus sparse pale
+    # tips, then shaded-sphere ornaments (gold baubles, holly
+    # berry clusters) and warm glow dots woven in. Tiles are
+    # composited pre-tint like all board art. The greens ramp is
+    # theme-keyed: day mode gets fresher, brighter foliage (the
+    # v1 discs read muddy-dark on the pale panels).
+    if theme == "light":
+        GRN = [(30, 70, 38), (42, 94, 50), (60, 120, 64),
+               (90, 150, 82), (132, 184, 108)]
+    else:
+        GRN = [(18, 46, 26), (27, 68, 37), (41, 94, 51),
+               (66, 124, 68), (106, 158, 96)]
+    _spr = {}
+
+    def _sphere(r, c_dark, c_mid, c_hi):
+        """Shaded bauble sprite: concentric discs walked toward an
+        upper-left light (dark -> mid -> hi), specular dot, soft
+        contact shadow under the sphere. Cached per (r, colors)."""
+        key = ("s", r, c_dark, c_mid)
+        if key in _spr:
+            return _spr[key]
+        pad = max(4, r // 2)
+        S = 2 * (r + pad)
+        sp = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sp)
+        cx = cy = r + pad
+        sd.ellipse([cx - r, cy + r // 2, cx + r, cy + r + pad - 2],
+                   fill=(0, 0, 0, 64))
+        lx, ly = cx - 0.36 * r, cy - 0.40 * r
+        N = 26
+        for i in range(N + 1):
+            f = i / N
+            ccx = cx + (lx - cx) * f * 0.62
+            ccy = cy + (ly - cy) * f * 0.62
+            rr = r * (1 - 0.52 * f)
+            if f < 0.6:
+                g = f / 0.6
+                col = tuple(int(c_dark[k] + (c_mid[k] - c_dark[k]) * g)
+                            for k in range(3))
+            else:
+                g = (f - 0.6) / 0.4
+                col = tuple(int(c_mid[k] + (c_hi[k] - c_mid[k]) * g)
+                            for k in range(3))
+            sd.ellipse([ccx - rr, ccy - rr, ccx + rr, ccy + rr],
+                       fill=col + (255,))
+        sd.ellipse([lx - r * 0.20, ly - r * 0.22, lx + r * 0.16,
+                    ly + r * 0.10], fill=(255, 255, 255, 165))
+        _spr[key] = sp
+        return sp
+
+    def _glow(r):
+        """A warm light dot: blurred halo + bright core (RGBA)."""
+        key = ("g", r)
+        if key in _spr:
+            return _spr[key]
+        S = 6 * r
+        sp = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sp)
+        sd.ellipse([r, r, S - r, S - r], fill=(255, 186, 92, 255))
+        sp = sp.filter(ImageFilter.GaussianBlur(r * 0.9))
+        sd = ImageDraw.Draw(sp)
+        c = S // 2
+        sd.ellipse([c - r // 2, c - r // 2, c + r // 2, c + r // 2],
+                   fill=(255, 230, 170, 255))
+        _spr[key] = sp
+        return sp
+
+    def _paste_c(tile, sp, cx, cy):
+        tile.paste(sp, (int(cx - sp.width / 2), int(cy - sp.height / 2)),
+                   sp)
+
+    def _bough(tile, pts, nors, seed, thick=1.0, lights=True,
+               droop=1.0):
+        """Draw one garland run on `tile` along spine points `pts`
+        with outward (droop) normals `nors` (tile coordinates).
+        `droop` scales needle reach — panel-top bands run shorter
+        so they clear the panel headers beneath them."""
+        rnd = random.Random(seed)
+        td = ImageDraw.Draw(tile)
+        # cast shadow: the mass silhouette, offset + blurred
+        sh = Image.new("RGBA", tile.size, (0, 0, 0, 0))
+        shd = ImageDraw.Draw(sh)
+        for (x, y) in pts[::2]:
+            rx, ry = 31 * thick, 24 * thick
+            shd.ellipse([x - rx + 9, y - ry + 13, x + rx + 9,
+                         y + ry + 13], fill=(22, 28, 16, 105))
+        tile.alpha_composite(sh.filter(ImageFilter.GaussianBlur(9)))
+        # foliage mass: dark core, a mid pass riding higher —
+        # kept slim so the needle layers carry the silhouette
+        for (x, y), (nx, ny) in zip(pts, nors):
+            rx, ry = 26 * thick, 19 * thick
+            td.ellipse([x - rx, y - ry, x + rx, y + ry],
+                       fill=GRN[0] + (255,))
+        for (x, y), (nx, ny) in zip(pts, nors):
+            rx, ry = 22 * thick, 16 * thick
+            ox, oy = x - nx * 9 * thick, y - ny * 9 * thick
+            td.ellipse([ox - rx, oy - ry, ox + rx, oy + ry],
+                       fill=GRN[1] + (255,))
+        # needle layers: (count, length, color, fan, start offset);
+        # a negative offset past -10 is the back fan (up/outward).
+        # Fans run wide — needles radiating in a spray read as
+        # boughs; tight vertical fans read as lawn.
+        layers = [(3, 24, GRN[1], 1.30, -16),
+                  (6, 44, GRN[1], 1.15, -4),
+                  (6, 36, GRN[2], 1.05, 3),
+                  (4, 28, GRN[3], 0.95, 9)]
+        for cnt, ln, col, fan, off in layers:
+            back = off < -10
+            for (x, y), (nx, ny) in zip(pts, nors):
+                bx = x + nx * off * thick
+                by = y + ny * off * thick
+                base = math.atan2(-ny if back else ny,
+                                  -nx if back else nx)
+                for _ in range(cnt):
+                    a = base + rnd.uniform(-fan, fan)
+                    L = ln * thick * droop * rnd.uniform(0.7, 1.25)
+                    sx = bx + rnd.uniform(-7, 7)
+                    sy = by + rnd.uniform(-5, 5)
+                    td.line([sx, sy, sx + L * math.cos(a),
+                             sy + L * math.sin(a)],
+                            fill=col + (255,),
+                            width=max(2, int(3.2 * thick)))
+        # body texture: short needles at every angle across the
+        # mass, so the core reads as foliage, not a solid ribbon
+        for (x, y), (nx, ny) in zip(pts, nors):
+            for _ in range(3):
+                a = rnd.uniform(0, math.tau)
+                L = rnd.uniform(13, 21) * thick
+                sx = x + rnd.uniform(-10, 10)
+                sy = y + rnd.uniform(-8, 8)
+                td.line([sx, sy, sx + L * math.cos(a),
+                         sy + L * math.sin(a)],
+                        fill=(GRN[2] if rnd.random() < 0.6
+                              else GRN[3]) + (255,),
+                        width=max(2, int(2.6 * thick)))
+        # sparse pale tips on the lit face
+        for (x, y), (nx, ny) in zip(pts, nors):
+            if rnd.random() < 0.45:
+                base = math.atan2(ny, nx)
+                for _ in range(2):
+                    a = base + rnd.uniform(-0.6, 0.6)
+                    L = 20 * thick * rnd.uniform(0.8, 1.2)
+                    sx = x + nx * 14 * thick
+                    sy = y + ny * 14 * thick
+                    td.line([sx, sy, sx + L * math.cos(a),
+                             sy + L * math.sin(a)],
+                            fill=GRN[4] + (255,), width=2)
+        # ornaments + glow dots, nestled on the outward face
+        spacing = rnd.uniform(120, 165)
+        acc = spacing * 0.6
+        kind = 0
+        for i in range(1, len(pts) - 1):
+            x0, y0 = pts[i - 1]
+            x1, y1 = pts[i]
+            acc += math.hypot(x1 - x0, y1 - y0)
+            if acc < spacing:
+                continue
+            acc = 0.0
+            spacing = rnd.uniform(120, 175)
+            x, y = pts[i]
+            nx, ny = nors[i]
+            ox = x + nx * 17 * thick
+            oy = y + ny * 17 * thick
+            k = kind % 3
+            kind += 1
+            if k == 0:
+                r = int(rnd.uniform(14, 19) * thick)
+                _paste_c(tile, _sphere(r, (110, 72, 18), GOLDX,
+                                       (255, 222, 150)), ox, oy)
+                td.rectangle([ox - 4 * thick, oy - r - 7 * thick,
+                              ox + 4 * thick, oy - r + 1],
+                             fill=(146, 102, 30, 255))
+            elif k == 1:
+                for dx, dy, rr in [(-10, 3, 9), (9, 6, 10), (1, -8, 8)]:
+                    _paste_c(tile, _sphere(int(rr * thick), (94, 14, 18),
+                                           (188, 40, 42), (255, 128, 118)),
+                             ox + dx * thick, oy + dy * thick)
+            elif lights:
+                _paste_c(tile, _glow(int(9 * thick)), ox, oy)
+            else:
+                r = int(rnd.uniform(11, 14) * thick)
+                _paste_c(tile, _sphere(r, (94, 14, 18), (178, 34, 38),
+                                       (255, 128, 118)), ox, oy)
+
     def star(cx, cy, r, color):
         pts = []
         for i in range(10):
@@ -1344,64 +1531,78 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         d.polygon(pts, fill=color)
 
     def bauble(cx, cy, r, color):
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
-        d.rectangle([cx - r * 0.34, cy - r - 8, cx + r * 0.34,
-                     cy - r + 4], fill=GOLDX)
-        do.ellipse([cx - r * 0.58, cy - r * 0.62, cx - r * 0.14,
-                    cy - r * 0.18], fill=(255, 255, 255, 110))
+        c_dark = tuple(int(c * 0.45) for c in color)
+        c_hi = tuple(int(c + (255 - c) * 0.55) for c in color)
+        _paste_c(img, _sphere(r, c_dark, color, c_hi), cx, cy)
 
     def garland(x, y, w, seed=3):
-        """A slim foliage band draped along a panel's top edge:
-        overlapping pine discs, holly berries, gold baubles."""
+        """A lush bough band draped along a panel's top edge:
+        layered needles with a gentle mid-span sag, shaded gold
+        baubles, berry clusters and warm glow dots woven in."""
         if not xmas:
             return
-        r3 = random.Random(seed)
-        greens = [(30, 74, 38), (38, 88, 46), (24, 62, 32)]
-        n = max(6, int(w) // 58)
-        pts = []
+        TW, TH = int(w) + 140, 190
+        tile = Image.new("RGBA", (TW, TH), (0, 0, 0, 0))
+        pts, nors = [], []
+        step = 13
+        n = max(8, int(w) // step)
         for i in range(n + 1):
             t = i / n
-            gx = x + 16 + t * (w - 32)
-            gy = y - 2 + math.sin(t * math.pi) * 8 + r3.randrange(-2, 3)
-            pts.append((gx, gy))
-            r = r3.randrange(20, 27)
-            d.ellipse([gx - r, gy - r, gx + r, gy + r],
-                      fill=greens[i % 3])
-        for i, (gx, gy) in enumerate(pts):
-            if i % 3 == 0:
-                d.ellipse([gx - 9, gy - 2, gx + 9, gy + 14], fill=CRIMSON)
-                d.ellipse([gx + 7, gy + 4, gx + 21, gy + 18],
-                          fill=CRIMSON)
-            if i % 4 == 2:
-                d.ellipse([gx - 7, gy - 1, gx + 7, gy + 13], fill=GOLDX)
+            pts.append((70 + t * w, 84 + math.sin(t * math.pi) * 10))
+            nors.append((0.0, 1.0))
+        _bough(tile, pts, nors, seed, thick=1.0, lights=True,
+               droop=0.85)
+        img.paste(tile, (int(x) - 70, int(y) - 100), tile)
 
     def garland_rect(x, y, w, h, seed=6):
-        """Foliage framing a rectangle (the portrait print): pine
-        discs along the perimeter, berries + baubles, star on top."""
+        """Bough framing a rectangle (the portrait print): needle
+        layers run the perimeter, ornaments ride the outward
+        face, a two-tone star crowns the top."""
         if not xmas:
             return
-        r6 = random.Random(seed)
-        greens = [(30, 74, 38), (38, 88, 46), (24, 62, 32)]
-        per = []
-        step = 54
-        for gx in range(int(x) + 10, int(x + w) - 6, step):
-            per.append((gx, y))
-        for gy in range(int(y) + step, int(y + h) - 6, step):
-            per.append((x + w, gy))
-        for gx in range(int(x + w) - 10, int(x) + 6, -step):
-            per.append((gx, y + h))
-        for gy in range(int(y + h) - step, int(y) + 6, -step):
-            per.append((x, gy))
-        for i, (gx, gy) in enumerate(per):
-            r = r6.randrange(21, 30)
-            d.ellipse([gx - r, gy - r, gx + r, gy + r],
-                      fill=greens[i % 3])
-        for i, (gx, gy) in enumerate(per):
-            if i % 4 == 1:
-                d.ellipse([gx - 9, gy - 9, gx + 9, gy + 9], fill=CRIMSON)
-            if i % 6 == 3:
-                d.ellipse([gx - 8, gy - 8, gx + 8, gy + 8], fill=GOLDX)
-        star(x + w / 2, y - 8, 30, GOLDX)
+        OFF = 95
+        TW, TH = int(w) + OFF * 2, int(h) + OFF * 2
+        tile = Image.new("RGBA", (TW, TH), (0, 0, 0, 0))
+        pts, nors = [], []
+        step = 13
+        edges = [((OFF, OFF), (1, 0), (0, -1), w),
+                 ((OFF + w, OFF), (0, 1), (1, 0), h),
+                 ((OFF + w, OFF + h), (-1, 0), (0, 1), w),
+                 ((OFF, OFF + h), (0, -1), (-1, 0), h)]
+        for (sx, sy), (dx, dy), (nx, ny), ln in edges:
+            m = max(4, int(ln) // step)
+            for i in range(m):
+                t = i / m
+                pts.append((sx + dx * ln * t, sy + dy * ln * t))
+                nors.append((float(nx), float(ny)))
+        _bough(tile, pts, nors, seed, thick=1.0, lights=True)
+        img.paste(tile, (int(x) - OFF, int(y) - OFF), tile)
+        star(x + w / 2, y - 10, 32, (168, 110, 30))
+        star(x + w / 2, y - 13, 26, GOLDX)
+
+    def top_garland():
+        """Bough swags across the frame top, following the string
+        lights' own curves (draw_strands' spans + sag) so lightsd's
+        bulbs nestle into the foliage. Drawn on the overlay in the
+        frame pass; no baked glow dots here — the live bulbs are
+        the light."""
+        if not xmas:
+            return
+        tile = Image.new("RGBA", (W, 300), (0, 0, 0, 0))
+        for (x0, x1) in [(-30, W / 2 + 20), (W / 2 - 20, W + 30)]:
+            pts, nors = [], []
+            n = int((x1 - x0) // 16)
+            for i in range(n + 1):
+                t = i / n
+                gx = x0 + (x1 - x0) * t
+                gy = -16 + 118 * 4 * t * (1 - t)
+                slope = 118 * 4 * (1 - 2 * t) / (x1 - x0)
+                inv = 1.0 / math.hypot(slope, 1.0)
+                pts.append((gx, gy))
+                nors.append((-slope * inv * 0.45, inv))
+            _bough(tile, pts, nors, 21 + int(x0) % 7, thick=1.0,
+                   lights=False)
+        over.paste(tile, (0, 0), tile)
 
     # every board text casts a soft drop shadow (Boss,
     # 2026-11-29): one offset pass in translucent black under
@@ -2329,10 +2530,11 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     if avail: vt += f" \u00b7 memory available {avail} MB"
     if temp: vt += f" \u00b7 cpu {temp:.0f}\u00b0C"
     if xmas:
-        # ============ christmas frame: snow + drifts ============
-        # (the string lights are drawn at the very end, over the
-        # tinted frame, by draw_strands() — see the save path —
-        # so boardd's ticker can re-phase them every second)
+        # ============ christmas frame: garland + snow + drifts ==
+        # (the string lights themselves are lightsd's overlay; the
+        # baked swags below follow their curves so the live bulbs
+        # nestle into the foliage)
+        top_garland()
         r5 = random.Random(21)
         for _ in range(380):
             fx, fy = r5.randrange(W), r5.randrange(H)
