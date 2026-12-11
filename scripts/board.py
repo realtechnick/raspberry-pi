@@ -394,7 +394,23 @@ def current_hl(rows, now):
     before anything has started; -1 when no row is timed. Untimed
     rows never light, and an unparseable time (e.g. the literal
     "ANYTIME" in the time field) counts as untimed - it must never
-    kill the render (2026-12-06 freeze)."""
+    kill the render (2026-12-06 freeze).
+
+    Exception (2026-12-11, Maddy's board update): a schedule row in
+    day_outline.json carrying "current": true (and not done) takes
+    the highlight outright, timed or not -- that is how an ANYTIME
+    task is named the current task. Row order in the outline matches
+    `rows`, so the raw index carries over."""
+    try:
+        for i, r in enumerate((day_outline() or {}).get("schedule")
+                              or []):
+            if i >= len(rows):
+                break
+            if isinstance(r, dict) and r.get("current") \
+                    and not r.get("done"):
+                return i
+    except Exception:
+        pass
     now_min = now.hour * 60 + now.minute
     hl = -1
     first_timed = -1
