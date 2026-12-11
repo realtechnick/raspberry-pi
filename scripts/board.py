@@ -2067,17 +2067,47 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         # trip-prep list lost its last row entirely (2026-12-07).
         # Budget the span as (n-1) gaps plus the last row's own
         # height (~165: note baseline at +104, ink to ~+159).
-        rh = 196 if len(rows) <= 8 else max(110, 1555 // (len(rows) - 1))
+        # Past a dozen rows even that pitch (~110) is smaller than a
+        # two-line row's content, and subs collide with the next
+        # title (16-row list, 2026-12-11) -- so dense lists switch
+        # to a compact geometry: pill, title and note all shrink,
+        # keeping one clean line-pair per task at any count.
+        compact = len(rows) > 12
+        if len(rows) <= 8:
+            rh = 196
+        elif compact:
+            rh = max(104, 1555 // (len(rows) - 1))
+        else:
+            rh = max(110, 1555 // (len(rows) - 1))
+        if compact:
+            p_top, p_bot, p_cx, p_cy, pill_r = 24, 74, 178, 49, 25
+            f_done, f_time = 28, 38
+            t_y, t_size = 10, 46
+            n_y, n_size = 62, 38
+            c_top, c_note, c_plain = 10, 102, 74
+            box_pad, box_clamp = 24, 16
+            pl_size, pl_half = 30, 21
+            strike_t, strike_n = 2, 2
+        else:
+            p_top, p_bot, p_cx, p_cy, pill_r = 49, 115, 206, 82, 33
+            f_done, f_time = 34, 48
+            t_y, t_size = 26, T_TITLE
+            n_y, n_size = 104, T_BODY
+            c_top, c_note, c_plain = 26, 159, 115
+            box_pad, box_clamp = 32, 20
+            pl_size, pl_half = 38, 27
+            strike_t, strike_n = 3, 2
         for i, (t, title, note, place, done) in enumerate(rows):
             if i == hl:
-                # the box hugs the row's CONTENT (title at +26, pill
-                # to +115, note ink to ~+159), not the row pitch: the
-                # old pitch-tall box sat 16 too high and its bottom
-                # edge cut through the note at dense pitches (Boss,
+                # the box hugs the row's CONTENT (its title, pill
+                # and note extents - c_top/c_note/c_plain in the
+                # geometry block above), not the row pitch: the old
+                # pitch-tall box sat 16 too high and its bottom edge
+                # cut through the note at dense pitches (Boss,
                 # 2026-12-10). Clamp only at extreme density, where
                 # the box centers on the content instead.
-                c_top, c_bot = 26, (159 if note else 115)
-                box_h = min(c_bot - c_top + 32, rh + 20)
+                c_bot = c_note if note else c_plain
+                box_h = min(c_bot - c_top + box_pad, rh + box_clamp)
                 box_top = y + (c_top + c_bot) // 2 - box_h // 2
                 panel(MX + 28, box_top, MW - 56, box_h, PANEL_DEEP, HL_B,
                       radius=30, sheen=True)
@@ -2102,7 +2132,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 return tuple(round(c[k] + (row_bg[k] - c[k]) * 0.50)
                              for k in range(3))
 
-            d.rounded_rectangle([MX + 56, y + 49, MX + 356, y + 115], radius=33,
+            d.rounded_rectangle([MX + 56, y + p_top, MX + 56 + (p_cx - 56) * 2, y + p_bot], radius=pill_r,
                                 fill=PANEL_DEEP if i != hl else PILL_HL,
                                 outline=LINE, width=2)
             if done:
@@ -2112,37 +2142,37 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 # shows COMPLETED, not its time (Boss, 2026-12-10;
                 # before this, `if t` ran first and timed done rows
                 # kept showing their times)
-                f_t, s_t = font(34, rounded=True), "COMPLETED"
+                f_t, s_t = font(f_done, rounded=True), "COMPLETED"
                 c_t = (46, 150, 78) if theme == "light" else (126, 216, 150)
             elif t:
-                f_t, s_t, c_t = font(48, rounded=True), t, SAGE_DEEP
+                f_t, s_t, c_t = font(f_time, rounded=True), t, SAGE_DEEP
             else:
-                f_t, s_t, c_t = font(34, rounded=True), "ANYTIME", SOFT
+                f_t, s_t, c_t = font(f_done, rounded=True), "ANYTIME", SOFT
             bb = d.textbbox((0, 0), s_t, font=f_t)
-            d.text((MX + 206 - (bb[0] + bb[2]) / 2 + 2,
-                    y + 82 - (bb[1] + bb[3]) / 2 + 2),
+            d.text((MX + p_cx - (bb[0] + bb[2]) / 2 + 2,
+                    y + p_cy - (bb[1] + bb[3]) / 2 + 2),
                    s_t, font=f_t, fill=DAY_SH)
-            d.text((MX + 206 - (bb[0] + bb[2]) / 2,
-                    y + 82 - (bb[1] + bb[3]) / 2),
+            d.text((MX + p_cx - (bb[0] + bb[2]) / 2,
+                    y + p_cy - (bb[1] + bb[3]) / 2),
                    s_t, font=f_t, fill=c_t)
-            f_pl = font(38, rounded=True)
+            f_pl = font(pl_size, rounded=True)
             pw = (d.textlength(place, font=f_pl) + 40) if place else 0
-            f_tt = fit(title, T_TITLE,
+            f_tt = fit(title, t_size,
                        MW - 448 - (pw + 16 if pw else 0), rounded=True)
-            text(MX + 392, y + 26, title, f_tt, faded(INK), sh=DAY_SH,
+            text(MX + 392, y + t_y, title, f_tt, faded(INK), sh=DAY_SH,
                  so=DAY_SO)
             if done:
-                tb = d.textbbox((MX + 392, y + 26), title, font=f_tt)
+                tb = d.textbbox((MX + 392, y + t_y), title, font=f_tt)
                 cy = (tb[1] + tb[3]) // 2
                 tw = d.textlength(title, font=f_tt)
                 d.line([MX + 386, cy, MX + 398 + tw, cy],
-                       fill=faded(INK), width=3)
+                       fill=faded(INK), width=strike_t)
             if place:
                 tb = d.textbbox((0, 0), title, font=f_tt)
                 px = MX + 392 + d.textlength(title, font=f_tt) + 16
-                pcy = y + 26 + (tb[1] + tb[3]) / 2
-                d.rounded_rectangle([px, pcy - 27, px + pw, pcy + 27],
-                                    radius=27, fill=faded(PLACE_BG))
+                pcy = y + t_y + (tb[1] + tb[3]) / 2
+                d.rounded_rectangle([px, pcy - pl_half, px + pw, pcy + pl_half],
+                                    radius=pl_half, fill=faded(PLACE_BG))
                 pb = d.textbbox((0, 0), place, font=f_pl)
                 d.text((px + pw / 2 - (pb[0] + pb[2]) / 2 + 2,
                         pcy - (pb[1] + pb[3]) / 2 + 2),
@@ -2150,15 +2180,15 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 d.text((px + pw / 2 - (pb[0] + pb[2]) / 2,
                         pcy - (pb[1] + pb[3]) / 2),
                        place, font=f_pl, fill=faded((240, 244, 232)))
-            f_nt = fit(note, T_BODY, MW - 448, rounded=False, bold=False)
-            text(MX + 392, y + 104, note, f_nt, faded(SOFT), sh=DAY_SH,
+            f_nt = fit(note, n_size, MW - 448, rounded=False, bold=False)
+            text(MX + 392, y + n_y, note, f_nt, faded(SOFT), sh=DAY_SH,
                  so=DAY_SO)
             if done and note:
-                nb = d.textbbox((MX + 392, y + 104), note, font=f_nt)
+                nb = d.textbbox((MX + 392, y + n_y), note, font=f_nt)
                 cy = (nb[1] + nb[3]) // 2
                 nw = d.textlength(note, font=f_nt)
                 d.line([MX + 386, cy, MX + 398 + nw, cy],
-                       fill=faded(SOFT), width=2)
+                       fill=faded(SOFT), width=strike_n)
             y += rh
         ry = M
         pan = pantry_alerts()
