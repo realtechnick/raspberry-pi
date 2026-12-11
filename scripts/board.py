@@ -2072,9 +2072,11 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
             # fade deepened to 0.5 by Boss the same evening): a
             # completed task stays on the board, faded to ~0.5
             # opacity and struck through with a thin line; the green
-            # COMPLETED pill stays as the status marker. The fade
-            # blends the row's ink colors 50% toward the row's own
-            # background (paper, or the highlight panel).
+            # COMPLETED pill stays as the status marker, at FULL
+            # strength - the fade never touches the tag (Boss,
+            # 2026-12-11). The fade blends the row's ink colors 50%
+            # toward the row's own background (paper, or the
+            # highlight panel).
             row_bg = PANEL_DEEP if i == hl else PAPER
 
             def faded(c):
@@ -2084,7 +2086,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                              for k in range(3))
 
             d.rounded_rectangle([MX + 56, y + 49, MX + 356, y + 115], radius=33,
-                                fill=faded(PANEL_DEEP if i != hl else PILL_HL),
+                                fill=PANEL_DEEP if i != hl else PILL_HL,
                                 outline=LINE, width=2)
             if done:
                 # a completed row says so on its pill, in a green
@@ -2105,7 +2107,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                    s_t, font=f_t, fill=DAY_SH)
             d.text((MX + 206 - (bb[0] + bb[2]) / 2,
                     y + 82 - (bb[1] + bb[3]) / 2),
-                   s_t, font=f_t, fill=faded(c_t))
+                   s_t, font=f_t, fill=c_t)
             f_pl = font(38, rounded=True)
             pw = (d.textlength(place, font=f_pl) + 40) if place else 0
             f_tt = fit(title, T_TITLE,
