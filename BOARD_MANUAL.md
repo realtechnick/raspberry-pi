@@ -393,10 +393,10 @@ layers (deep → mid → fresh, theme-keyed greens — brighter by day),
 all-angle body texture, pale tips, and shaded-sphere ornaments
 (`_sphere`: gold baubles, holly berry clusters) with warm glow dots
 (`_glow`) woven in. Panel-top bands run a shorter droop so they
-clear the panel headers. Two bough swags span the frame top
-(`top_garland()`), following the string lights' own spans and sag
-exactly, so lightsd's live bulbs nestle into the foliage — the
-strands themselves are unchanged. Headers and dish names set in
+clear the panel headers. (Two bough swags briefly spanned the
+frame top on the string lights' own curves; Boss removed them the
+same day — the string lights alone keep the top light and
+readable. `top_garland()` remains in the helpers, unused.) Headers and dish names set in
 **Mountains of Christmas** (in `assets/fonts/`, installed to
 `~/.local/share/fonts/` like Nunito); `font(..., display=True)`
 returns that face **only while the pack is active** and falls back to
