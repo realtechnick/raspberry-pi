@@ -1122,6 +1122,19 @@ def np_panel_tile(theme, np):
     return img
 
 
+def portrait_off():
+    """Kelsie's call (2026-12-11, via Maddy): the Secundo panel is
+    off. ~/board/portrait_override containing "off" removes the
+    whole left-column portrait slot -- the portrait AND its
+    now-playing swap -- leaving plain linen under the weather
+    panel. Delete the file to bring the panel back."""
+    try:
+        return open(os.path.join(
+            HOME, "board", "portrait_override")).read().strip() == "off"
+    except Exception:
+        return False
+
+
 def np_tile_update(theme="auto"):
     """boardd music-mode fast path: redraw ONLY the now-playing
     panel over the current board.png and save it back. The tile
@@ -1130,6 +1143,8 @@ def np_tile_update(theme="auto"):
     compositing, so the result matches a full render)."""
     from PIL import Image
     try:
+        if portrait_off():
+            return "portrait-off"
         np = now_playing()
         if np is None:
             return "no-music"
@@ -1645,8 +1660,10 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     py = wy + 300 + 46
     ph = H - M - py
     THREAD = (224, 198, 154)
-    np = now_playing()
-    if np is not None:
+    np = None if portrait_off() else now_playing()
+    if portrait_off():
+        pass
+    elif np is not None:
         _tile = np_panel_tile(theme, np)
         img.paste(_tile, (LX - NP_PAD, py - NP_PAD), _tile)
     else:
