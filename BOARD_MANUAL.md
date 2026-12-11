@@ -611,9 +611,11 @@ Alert philosophy (Boss, 2026-11-28): **no raw stock counts.** Only:
   first, rotated deterministically as a daily window through the
   pool (start = day-of-year × 3) so the set changes daily and
   cycles the whole pool. Rendered one line each:
-  "Forgotten: <item> — <location> · <days> days untouched"
-  (fit-shrunk to a single line when long; pre-2026-12-11 files
-  with a single dict are still accepted and wrapped).
+  "Forgotten: <item> — <location>" (the days-untouched count was
+  dropped 2026-12-11 — redundant next to "Forgotten", and it
+  pushed lines out the box's right edge; the count stays in the
+  JSON). Pre-2026-12-11 files with a single dict are still
+  accepted and wrapped.
 
 Rendering: the lines live in the pantry's own box (§2.1), header
 42px; up to **5 lines** — meal flags first, then the three
