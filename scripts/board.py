@@ -2068,18 +2068,19 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                                      box_top + box_h],
                                     radius=6,
                                     fill=CRIMSON if xmas else OLIVE)
-            # Done styling (Maddy's spec, relayed by Boss 2026-12-10):
-            # a completed task stays on the board, gently faded to
-            # ~0.9 opacity and struck through with a thin line; the
-            # green COMPLETED pill stays as the status marker. The
-            # fade blends the row's ink colors 10% toward the row's
-            # own background (paper, or the highlight panel).
+            # Done styling (Maddy's spec, relayed by Boss 2026-12-10;
+            # fade deepened to 0.5 by Boss the same evening): a
+            # completed task stays on the board, faded to ~0.5
+            # opacity and struck through with a thin line; the green
+            # COMPLETED pill stays as the status marker. The fade
+            # blends the row's ink colors 50% toward the row's own
+            # background (paper, or the highlight panel).
             row_bg = PANEL_DEEP if i == hl else PAPER
 
             def faded(c):
                 if not done:
                     return c
-                return tuple(round(c[k] + (row_bg[k] - c[k]) * 0.10)
+                return tuple(round(c[k] + (row_bg[k] - c[k]) * 0.50)
                              for k in range(3))
 
             d.rounded_rectangle([MX + 56, y + 49, MX + 356, y + 115], radius=33,
@@ -2116,7 +2117,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 cy = (tb[1] + tb[3]) // 2
                 tw = d.textlength(title, font=f_tt)
                 d.line([MX + 386, cy, MX + 398 + tw, cy],
-                       fill=faded(INK), width=5)
+                       fill=faded(INK), width=3)
             if place:
                 tb = d.textbbox((0, 0), title, font=f_tt)
                 px = MX + 392 + d.textlength(title, font=f_tt) + 16
@@ -2138,7 +2139,7 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 cy = (nb[1] + nb[3]) // 2
                 nw = d.textlength(note, font=f_nt)
                 d.line([MX + 386, cy, MX + 398 + nw, cy],
-                       fill=faded(SOFT), width=4)
+                       fill=faded(SOFT), width=2)
             y += rh
         ry = M
         pan = pantry_alerts()
