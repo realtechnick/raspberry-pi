@@ -1678,6 +1678,13 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
     RX = MX + MW + GAP
     RW = W - M - RX
 
+    # ---------- TIME VIEW PAGE (full-page takeover) ----------
+    if page == "timeview":
+        sys.path.insert(0, os.path.join(HOME, "board", "timeview"))
+        import tv_feed
+        tv_feed.render_now().save(OUT)
+        return OUT
+
     # ---------- INVENTORY PAGE (full-page takeover) ----------
     if page == "inventory":
         inv = inventory_data()
