@@ -114,7 +114,7 @@ def page_arg():
     try:
         v = open(os.path.join(HOME, "board", "page_override")) \
             .read().strip()
-        if v in ("inventory",):
+        if v in ("inventory", "timeview"):
             return ["--page", v]
     except Exception:
         pass
