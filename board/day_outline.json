@@ -1,1 +1,129 @@
-{"dayparts":{"afternoon":{"headline":"The weekend list","lines":["Litter box deep clean","Nightstand touchups","Bedroom carpets taped down","Jigsaw the jewelry box shelf"],"next_up":"Evening — what's left rolls to Sunday"},"evening":{"headline":"Saturday, winding down","lines":["Whatever's left rolls to Sunday","The dryer was the must-do — done first","A full weekend list, worked in order","Monday: Kelsie to LeighAnn's after work"],"next_up":"Monday — LeighAnn's after work"},"midday":{"headline":"Dryer first, then the run","lines":["Dryer reassembly + downstairs pickup","The must-do lands before the outing","Then Deemers, Liquidators, Long John's","Litter box deep clean — weekend priority"],"next_up":"Afternoon — the weekend list"},"morning":{"headline":"The must-do first","lines":["Dryer reassembly leads the day","Downstairs pickup pairs with it","Then the run: Deemers, Liquidators","Long John's is the last stop"],"next_up":"The weekend list, in order"},"winddown":{"headline":"The week ahead","lines":["Sunday holds the rest of the list","Monday: Kelsie to LeighAnn's after work","Home again Tuesday evening","Dryer + pickup: the weekend's core job"],"next_up":""}},"dinner":{"dish":"Long John's","menu":["Last stop on today's run","Takeout night — no cooking","Dryer first, then the outing"],"serves":"A night off the stove","strip":"Takeout · on the run today · no stove tonight"},"schedule":[{"label":"Dryer reassembly","sub":"First job today — the weekend must-do","time":""},{"label":"Downstairs pickup","sub":"Pairs with the dryer job","time":""},{"label":"The run — Deemers, Liquidators, Long John's","sub":"After the dryer · today's outing","time":""},{"label":"Litter box deep clean","sub":"Weekend priority","time":""},{"label":"Nightstand touchups","sub":"Weekend list","time":""},{"label":"Tape down the bedroom carpets","sub":"Carpet tape · weekend list","time":""},{"label":"Jigsaw the jewelry box shelf","sub":"Weekend list","time":""}],"title":"A working weekend — dryer first, then the run"}
+{
+  "dayparts": {
+    "afternoon": {
+      "headline": "Plant rescue + dinner prep",
+      "lines": [
+        "Plant rescue and dinner preparation",
+        "Then hair cut and litter box repair",
+        "And a well deserved shower"
+      ],
+      "next_up": "Hair cut"
+    },
+    "evening": {
+      "headline": "Plant rescue + dinner prep",
+      "lines": [
+        "Plant rescue and dinner preparation",
+        "Then hair cut and litter box repair",
+        "And a well deserved shower"
+      ],
+      "next_up": "Hair cut"
+    },
+    "midday": {
+      "headline": "Ship by noon",
+      "lines": [
+        "USPS run by 12:00 PM",
+        "Haircut after the delivery, with tea",
+        "Then the house jobs"
+      ],
+      "next_up": "Cut Nick's hair"
+    },
+    "morning": {
+      "headline": "Pack + ship morning",
+      "lines": [
+        "Pack eBay first",
+        "Ship USPS by 12:00 PM",
+        "Haircut after the delivery"
+      ],
+      "next_up": "Ship USPS by 12:00 PM"
+    },
+    "winddown": {
+      "headline": "Saturday night",
+      "lines": [
+        "Tomorrow: cookie bake day",
+        "Ship cookies Monday morning"
+      ],
+      "next_up": "Tomorrow"
+    }
+  },
+  "dinner": {
+    "dish": "Shrimp burgers with okonomiyaki slaw",
+    "menu": [
+      "With okonomiyaki slaw"
+    ],
+    "strip": "Plant rescue first · then dinner preparation",
+    "serves": "Serves Nick + Kelsie"
+  },
+  "schedule": [
+    {
+      "done": true,
+      "label": "Pack eBay",
+      "sub": "Ship USPS by noon",
+      "time": "12:00 PM"
+    },
+    {
+      "label": "Cut Nick's hair",
+      "sub": "After the delivery · while drinking tea",
+      "time": ""
+    },
+    {
+      "label": "Reseat litter robot globe weight",
+      "sub": "Deep clean",
+      "time": ""
+    },
+    {
+      "label": "List laptop + 3D glasses on eBay",
+      "sub": "Nick checks tech specs",
+      "time": ""
+    },
+    {
+      "label": "MESSAGE Paul",
+      "sub": "Retirement distributions sitting in cash",
+      "time": ""
+    },
+    {
+      "label": "Message Annie",
+      "sub": "Friday visit + upstairs power fix",
+      "time": ""
+    },
+    {
+      "label": "Discuss dryer replacement with Nick",
+      "sub": "Best Buy Insignia · sale ended, recheck price",
+      "time": ""
+    },
+    {
+      "label": "Bring TV downstairs",
+      "sub": "TV to storage, later under the stairs",
+      "time": ""
+    },
+    {
+      "label": "Vacuum bedroom and bathroom",
+      "sub": "",
+      "time": ""
+    },
+    {
+      "done": true,
+      "label": "Bag and seal stray food",
+      "sub": "",
+      "time": ""
+    },
+    {
+      "done": true,
+      "label": "Make krispies",
+      "sub": "",
+      "time": ""
+    },
+    {
+      "done": true,
+      "label": "Make and bag pecan shortbreads",
+      "sub": "",
+      "time": ""
+    },
+    {
+      "current": true,
+      "label": "Spider plant surgery",
+      "sub": "Plant rescue",
+      "time": ""
+    }
+  ],
+  "title": "Saturday"
+}
