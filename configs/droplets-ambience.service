@@ -1,0 +1,11 @@
+[Unit]
+Description=Droplets board background ambience (gated on the droplets page)
+After=pipewire.service wireplumber.service
+
+[Service]
+ExecStart=%h/board/droplets_ambience.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
