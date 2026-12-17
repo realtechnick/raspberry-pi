@@ -2205,22 +2205,10 @@ def render_stack(hour, variant="pools", items=None,
     # shadows: plain translucent darkening — NO punch-out here.
     # This layer composites over the live underlay, so a shadow
     # correctly falls on whatever is beneath, bubbles included.
-    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    import zlib as _zl3
-    for (label, _s, _i, x, y, R, is_done, _g, _sq) in placed:
-        if is_done:
-            scol = (28, 158, 78, 150)
-        elif label in CRIT:
-            scol = (224, 44, 44, 150)
-        else:
-            scol = (22, 38, 34, 84)
-        # cast shadows (v67): each droplet's own squashed
-        # silhouette, graded from its contact line
-        tile, tx, ty = _cast_shadow_tile(
-            x, y, R, _zl3.crc32(label.encode()) % 10000, _sq,
-            scol)
-        sh.alpha_composite(tile, (tx, ty))
-    fg.alpha_composite(sh)
+    # drop shadows: OFF (v68, Boss — three designs tried
+    # Dec 17, none landed; the board runs shadowless until
+    # a better idea shows up. _cast_shadow_tile stays in
+    # the file, unused, as the last attempt.)
     import zlib
     for (label, sub, info, x, y, R, is_done, is_ghost,
          squash) in placed:
@@ -2299,24 +2287,7 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
                                _zl.crc32(label.encode()) % 10000,
                                squash), fill=255)
     foot = foot.filter(ImageFilter.GaussianBlur(4))
-    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    import zlib as _zl4
-    for (label, _s, _i, x, y, R, is_done, _g, _sq) in placed:
-        if is_done:
-            scol = (28, 158, 78, 150)
-        elif label in CRIT:
-            scol = (224, 44, 44, 150)
-        else:
-            scol = (22, 38, 34, 84)
-        # cast shadows (v67, as in render_stack)
-        tile, tx, ty = _cast_shadow_tile(
-            x, y, R, _zl4.crc32(label.encode()) % 10000, _sq,
-            scol)
-        sh.alpha_composite(tile, (tx, ty))
-    sha = ImageChops.multiply(sh.split()[3],
-                              ImageChops.invert(foot))
-    sh.putalpha(sha)
-    img.alpha_composite(sh)
+    # drop shadows: OFF (v68, Boss — see render_stack note)
     import zlib
     for (label, sub, info, x, y, R, is_done, is_ghost, squash) in placed:
         seed = zlib.crc32(label.encode()) % 10000
