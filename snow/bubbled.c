@@ -298,43 +298,48 @@ static void disc_sprites_init(void) {
             dsprites[t][i] = s;
         }
     }
-    /* bead sprites: outside form = dark backing + bright core
-     * + ring (thread_beads_layer); inside form = soft white */
+    /* bead sprites (v64, Kelsie: soft yellow, diffuse — no
+     * dark backing, no hard ring): a warm gold radial glow
+     * with a pale core. Inside form is the same light turned
+     * down, for beads crossing a droplet's glass. */
     {
         int S = 2 * BEAD_R + 4;
         bead_out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                               S, S);
         cairo_t *c = cairo_create(bead_out);
         float cx = S / 2.0f, cy = S / 2.0f;
-        cairo_set_source_rgba(c, 16 / 255.0, 60 / 255.0,
-                              84 / 255.0, 80 / 255.0);
+        cairo_pattern_t *g = cairo_pattern_create_radial(
+            cx, cy, 0, cx, cy, BEAD_R);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.945,
+                                          0.78, 0.95);
+        cairo_pattern_add_color_stop_rgba(g, 0.45, 1.0, 0.85,
+                                          0.55, 0.55);
+        cairo_pattern_add_color_stop_rgba(g, 0.8, 1.0, 0.78,
+                                          0.38, 0.18);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, 1.0, 0.75,
+                                          0.35, 0.0);
+        cairo_set_source(c, g);
         cairo_arc(c, cx, cy, BEAD_R, 0, 6.2832f);
         cairo_fill(c);
-        cairo_set_source_rgba(c, 1, 1, 1, 64 / 255.0);
-        cairo_arc(c, cx, cy, BEAD_R * 0.78f, 0, 6.2832f);
-        cairo_fill(c);
-        cairo_set_source_rgba(c, 1, 1, 1, 185 / 255.0);
-        cairo_set_line_width(c, 2.0);
-        cairo_arc(c, cx, cy, BEAD_R * 0.78f, 0, 6.2832f);
-        cairo_stroke(c);
+        cairo_pattern_destroy(g);
         cairo_destroy(c);
         cairo_surface_flush(bead_out);
 
         bead_in = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                              S, S);
         c = cairo_create(bead_in);
-        cairo_pattern_t *g = cairo_pattern_create_radial(
-            cx, cy, 1, cx, cy, BEAD_R * 0.8f);
-        cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, 0.28);
-        cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0.05);
+        g = cairo_pattern_create_radial(cx, cy, 0, cx, cy,
+                                        BEAD_R * 0.85f);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.93,
+                                          0.72, 0.38);
+        cairo_pattern_add_color_stop_rgba(g, 0.6, 1.0, 0.87,
+                                          0.55, 0.16);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, 1.0, 0.8,
+                                          0.4, 0.0);
         cairo_set_source(c, g);
-        cairo_arc(c, cx, cy, BEAD_R * 0.8f, 0, 6.2832f);
+        cairo_arc(c, cx, cy, BEAD_R * 0.85f, 0, 6.2832f);
         cairo_fill(c);
         cairo_pattern_destroy(g);
-        cairo_set_source_rgba(c, 1, 1, 1, 0.6);
-        cairo_set_line_width(c, 1.6);
-        cairo_arc(c, cx, cy, BEAD_R * 0.8f, 0, 6.2832f);
-        cairo_stroke(c);
         cairo_destroy(c);
         cairo_surface_flush(bead_in);
     }
