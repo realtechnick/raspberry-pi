@@ -1055,8 +1055,8 @@ def draw_connection(img, p1, p2, bend=0.16, beads=True,
     # SOFT everywhere first: a wide faint glow + a pale core.
     soft = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ds = ImageDraw.Draw(soft)
-    ds.line(pts, fill=(255, 190, 90, 40), width=19)
-    ds.line(pts, fill=(255, 226, 155, 72), width=7)
+    ds.line(pts, fill=(255, 190, 90, 40), width=15)
+    ds.line(pts, fill=(255, 226, 155, 72), width=5)
     img.alpha_composite(soft.filter(ImageFilter.GaussianBlur(5)))
     # PRESENT only OUTSIDE the bubbles: the glow travels the
     # open sky, then softens as it dives into a droplet — the
@@ -1064,9 +1064,9 @@ def draw_connection(img, p1, p2, bend=0.16, beads=True,
     # the line fades at the rim instead of cliff-cutting.
     bold = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     db = ImageDraw.Draw(bold)
-    db.line(pts, fill=(255, 186, 82, 62), width=21)
-    db.line(pts, fill=(255, 214, 120, 148), width=8)
-    db.line(pts, fill=(255, 242, 205, 118), width=3)
+    db.line(pts, fill=(255, 186, 82, 62), width=17)
+    db.line(pts, fill=(255, 214, 120, 148), width=6)
+    db.line(pts, fill=(255, 242, 205, 118), width=2)
     if blobs:
         from PIL import ImageChops
         cut = Image.new("L", (W, H), 0)
@@ -1150,7 +1150,7 @@ def title_block(img, day, subtitle, clock):
     # never matched the pill) and a touch small. Now the pill is
     # sized from the text's true bounding box and the text is
     # drawn with anchor="mm" at the pill's exact center, at 66px.
-    cf = font(66, 800)
+    cf = font(88, 800)
     tb = d.textbbox((0, 0), clock, font=cf)
     tw_ = tb[2] - tb[0]
     th_ = tb[3] - tb[1]
@@ -1661,7 +1661,7 @@ def _layout(hour, items):
     # zone (plus a 12 px moat) are rejected outright, and
     # the pill shrinks until it fits somewhere legal.
     HARD = [(30 - 12, 16 - 12, 1320 + 12, 278 + 12),
-            (3380 - 12, 36 - 12, 3816 + 12, 190 + 12)]
+            (3330 - 12, 36 - 12, 3816 + 12, 200 + 12)]
 
     def crosses(cx, cy, hw, hh):
         return any(not (cx + hw < x0 or cx - hw > x1
@@ -1891,12 +1891,12 @@ def thread_beads_layer(paths, t, travel=7.0):
             frac = (t / travel + k / 3.0) % 1.0
             x, y = pts[min(n, int(frac * n))]
             if frac < 0.10:
-                a, br = frac / 0.10, 7 + 30 * frac
+                a, br = frac / 0.10, 10 + 40 * frac
             elif frac > 0.86:
                 q = (frac - 0.86) / 0.14
-                a, br = 1 - q, 13 * (1 - q) + 4
+                a, br = 1 - q, 17 * (1 - q) + 6
             else:
-                a, br = 1.0, 10 + 3 * math.sin(frac * math.pi)
+                a, br = 1.0, 14 + 4 * math.sin(frac * math.pi)
             if BLOB_SPOTS and _inside_blob(x, y, BLOB_SPOTS):
                 # inside a droplet the bead goes soft again
                 d.ellipse([x - br, y - br, x + br, y + br],
@@ -2163,6 +2163,7 @@ def render_stack(hour, variant="pools", items=None,
     # correctly falls on whatever is beneath, bubbles included.
     sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     sd = ImageDraw.Draw(sh)
+    import zlib as _zl3
     for (label, _s, _i, x, y, R, is_done, _g, _sq) in placed:
         if is_done:
             scol = (28, 158, 78, 150)
@@ -2170,8 +2171,15 @@ def render_stack(hour, variant="pools", items=None,
             scol = (224, 44, 44, 150)
         else:
             scol = (22, 38, 34, 84)
-        sd.ellipse([x - R * 0.74, y + R * 0.80, x + R * 0.74,
-                    y + R * 1.08], fill=scol)
+        # anchored to the blob's REAL bottom (v65, Boss: on
+        # the tall heart-shelf droplet the fixed 0.80R-1.08R
+        # band ended above the blob's lowest point, so the
+        # shadow read as a dark band floating inside the
+        # glass instead of a ground shadow at its base)
+        bottom = max(py for (_px, py) in blob_points(
+            x, y, R, _zl3.crc32(label.encode()) % 10000, _sq))
+        sd.ellipse([x - R * 0.74, bottom - R * 0.06,
+                    x + R * 0.74, bottom + R * 0.24], fill=scol)
     fg.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)))
     import zlib
     for (label, sub, info, x, y, R, is_done, is_ghost,
@@ -2253,6 +2261,7 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
     foot = foot.filter(ImageFilter.GaussianBlur(4))
     sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     sd = ImageDraw.Draw(sh)
+    import zlib as _zl4
     for (label, _s, _i, x, y, R, is_done, _g, _sq) in placed:
         if is_done:
             scol = (28, 158, 78, 150)
@@ -2260,8 +2269,12 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
             scol = (224, 44, 44, 150)
         else:
             scol = (22, 38, 34, 84)
-        sd.ellipse([x - R * 0.74, y + R * 0.80, x + R * 0.74,
-                    y + R * 1.08], fill=scol)
+        # anchored to the blob's real bottom (v65, as in
+        # render_stack)
+        bottom = max(py for (_px, py) in blob_points(
+            x, y, R, _zl4.crc32(label.encode()) % 10000, _sq))
+        sd.ellipse([x - R * 0.74, bottom - R * 0.06,
+                    x + R * 0.74, bottom + R * 0.24], fill=scol)
     sh = sh.filter(ImageFilter.GaussianBlur(18))
     sha = ImageChops.multiply(sh.split()[3],
                               ImageChops.invert(foot))
