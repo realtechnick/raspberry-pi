@@ -2171,15 +2171,22 @@ def render_stack(hour, variant="pools", items=None,
             scol = (224, 44, 44, 150)
         else:
             scol = (22, 38, 34, 84)
-        # anchored to the blob's REAL bottom (v65, Boss: on
-        # the tall heart-shelf droplet the fixed 0.80R-1.08R
-        # band ended above the blob's lowest point, so the
-        # shadow read as a dark band floating inside the
-        # glass instead of a ground shadow at its base)
-        bottom = max(py for (_px, py) in blob_points(
-            x, y, R, _zl3.crc32(label.encode()) % 10000, _sq))
-        sd.ellipse([x - R * 0.74, bottom - R * 0.06,
-                    x + R * 0.74, bottom + R * 0.24], fill=scol)
+        # anchored to the blob's REAL bottom (v65) and
+        # shaped by its own outline (v66, Boss: the v65 band
+        # hovered below the glass like a separate lozenge).
+        # The ellipse is centered ON the bottom point — its
+        # top half tucks under the glass so the visible part
+        # is a crescent hugging the base — and its width is
+        # the blob's own width across its lower third, so
+        # each shadow fits its droplet's stance.
+        pts = blob_points(x, y, R,
+                          _zl3.crc32(label.encode()) % 10000, _sq)
+        bottom = max(py for (_px, py) in pts)
+        halfw = max(abs(px - x) for (px, py) in pts
+                    if py > bottom - R * 0.35)
+        sd.ellipse([x - halfw * 0.92, bottom - R * 0.13,
+                    x + halfw * 0.92, bottom + R * 0.13],
+                   fill=scol)
     fg.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)))
     import zlib
     for (label, sub, info, x, y, R, is_done, is_ghost,
@@ -2269,12 +2276,16 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
             scol = (224, 44, 44, 150)
         else:
             scol = (22, 38, 34, 84)
-        # anchored to the blob's real bottom (v65, as in
-        # render_stack)
-        bottom = max(py for (_px, py) in blob_points(
-            x, y, R, _zl4.crc32(label.encode()) % 10000, _sq))
-        sd.ellipse([x - R * 0.74, bottom - R * 0.06,
-                    x + R * 0.74, bottom + R * 0.24], fill=scol)
+        # anchored to the blob's real bottom and shaped by
+        # its outline (v66, as in render_stack)
+        pts = blob_points(x, y, R,
+                          _zl4.crc32(label.encode()) % 10000, _sq)
+        bottom = max(py for (_px, py) in pts)
+        halfw = max(abs(px - x) for (px, py) in pts
+                    if py > bottom - R * 0.35)
+        sd.ellipse([x - halfw * 0.92, bottom - R * 0.13,
+                    x + halfw * 0.92, bottom + R * 0.13],
+                   fill=scol)
     sh = sh.filter(ImageFilter.GaussianBlur(18))
     sha = ImageChops.multiply(sh.split()[3],
                               ImageChops.invert(foot))
