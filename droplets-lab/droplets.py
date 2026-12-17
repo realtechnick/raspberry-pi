@@ -1,0 +1,2321 @@
+#!/usr/bin/env python3
+"""
+Droplets v2 — glass redesign (design lab, VM only).
+
+Boss's critique of v1 (2026-12-15): the bubbles were garish, opaque,
+not glassy — sheen was rough white circles, no color pulled from
+behind. This rewrite builds each bubble as actual fake glass:
+
+  - the backdrop behind the bubble is cropped, magnified ~6% and
+    shifted (a refraction fake), so the sky/hills show *through* it;
+  - the cluster color is only a dye wash over that backdrop;
+  - shape is an amorphous blob (polar harmonics), never a circle;
+  - light comes from a rim that is bright top-left and deep at the
+    bottom (glass thickness), an elongated specular streak, an inner
+    top shade, and a soft caustic pool at the bottom — no stickers.
+
+Bubbles are dynamic: radius = label-fit floor x importance x time.
+Importance is stated per item or inferred (hub dishes, the evening's
+planned session, errands before they happen). Time swells a cluster
+as its part of the day arrives and lets it subside after. Done items
+go clear and shrink. Two frames of the same Tuesday are rendered —
+10:00 AM and 6:30 PM — so the breathing is visible.
+
+Geography kept from v1 at Boss's word: two hills at the bottom,
+distinct but together — the left carries the TOGETHER cluster, the
+right carries KELSIE's.
+"""
+
+import math
+import os
+import random
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+W, H = 3840, 2160
+FONT_PATH = os.path.expanduser("~/.local/share/fonts/Nunito.ttf")
+SS = 2  # supersample for bubble tiles
+
+INK_DEEP = (7, 44, 63)
+DONE_INK = (88, 118, 132)
+# live ink (set by render()). Kelsie's ruling (v20 review): the
+# font stays DARK at every hour — the pale night ink was hard to
+# read against the luminous glass. Night adjustment = deepen
+# toward near-black + a stronger white halo behind the glyphs,
+# never a light font.
+INK_NOW = INK_DEEP
+DONE_NOW = DONE_INK
+SUB_NOW = (10, 70, 96)
+HALO_NOW = 80
+
+# ---------------------------------------------------------------- helpers
+
+def lerp(c1, c2, t):
+    return tuple(int(round(a + (b - a) * t)) for a, b in zip(c1, c2))
+
+def shade(c, f):
+    return tuple(max(0, min(255, int(round(v * f)))) for v in c)
+
+def mix(c1, c2, t):
+    return lerp(c1, c2, t)
+
+FONT_FAMILY = "sn_pro"   # adopted (Boss, v41); others on the shelf
+
+# family -> (file stem, {weight bucket: file weight}). Roboto
+# has no 600/800 statics — its buckets land on 700/900.
+FAMILIES = {
+    "nunito_sans": ("NunitoSans",
+                    {600: 600, 700: 700, 800: 800, 900: 900}),
+    "sn_pro": ("SNPro", {600: 600, 700: 700, 800: 800, 900: 900}),
+    "roboto": ("Roboto", {600: 700, 700: 700, 800: 900, 900: 900}),
+}
+
+def font(size, weight=800):
+    # Static weights on disk per family; the variable Nunito
+    # stays as fallback if they're missing.
+    pick = 900 if weight >= 850 else 800 if weight >= 750 \
+        else 700 if weight >= 650 else 600
+    stem, wmap = FAMILIES.get(FONT_FAMILY, FAMILIES["nunito_sans"])
+    path = os.path.expanduser(
+        f"~/.local/share/fonts/{stem}-{wmap[pick]}.ttf")
+    if os.path.exists(path):
+        return ImageFont.truetype(path, int(size))
+    f = ImageFont.truetype(FONT_PATH, int(size))
+    try:
+        f.set_variation_by_axes([weight])
+    except Exception:
+        pass
+    return f
+
+def wrap(draw, text, fnt, max_w):
+    words = text.split()
+    lines, cur = [], ""
+    for w_ in words:
+        trial = (cur + " " + w_).strip()
+        if draw.textlength(trial, font=fnt) <= max_w or not cur:
+            cur = trial
+        else:
+            lines.append(cur)
+            cur = w_
+    if cur:
+        lines.append(cur)
+    return lines
+
+_NOISE_TILE = None
+
+
+def _noise_tile(size=1024):
+    """Deterministic triangular dither tile: values in
+    {0, 1, 2} with probabilities 1/4, 1/2, 1/4, so adding
+    (tile - 1) to a channel is a +/-1-level triangular
+    dither — the standard cure for gradient banding at 8
+    bits per channel. Built once from a fixed seed; the
+    field is identical every render, so frame-to-frame
+    pixel diffs stay exact and animation doesn't shimmer.
+    v57: pure PIL/stdlib — v56 used numpy, which the Pi
+    doesn't have; randbytes keeps this fast everywhere."""
+    global _NOISE_TILE
+    if _NOISE_TILE is None:
+        rng = random.Random(20261217)
+        b1 = rng.randbytes(size * size)
+        b2 = rng.randbytes(size * size)
+        data = bytes((x > 127) + (y > 127)
+                     for x, y in zip(b1, b2))
+        _NOISE_TILE = Image.frombytes("L", (size, size), data)
+    return _NOISE_TILE
+
+
+def _dither(img):
+    """Dither an RGBA image's color channels (alpha
+    untouched) with the shared noise tile and return the
+    new image. The tile repeats every 1024 px; at +/-1
+    level the repetition is invisible."""
+    from PIL import ImageChops
+    tile = _noise_tile()
+    w, h = img.size
+    noise = Image.new("L", (w, h))
+    for yy in range(0, h, tile.height):
+        for xx in range(0, w, tile.width):
+            noise.paste(tile, (xx, yy))
+    r, g, b, a = img.split()
+    return Image.merge("RGBA", (
+        ImageChops.add(r, noise, 1, -1),
+        ImageChops.add(g, noise, 1, -1),
+        ImageChops.add(b, noise, 1, -1), a))
+
+
+def vgrad(size, stops):
+    # v56/v57: the gradient is computed in FLOAT (the old
+    # per-row integer lerp left the dusk sky with ~185
+    # distinct colors over 720 rows — flat runs up to 20 px
+    # tall, i.e. visible bands), and background() dithers
+    # the finished sky on top. PIL is 8 bits per channel
+    # end to end and so is the panel path, so the
+    # smoothness has to come from dither, not bit depth.
+    w_, h_ = size
+    strip = Image.new("RGB", (1, h_))
+    px = strip.load()
+    stops = sorted(stops)
+    for y in range(h_):
+        t = y / max(1, h_ - 1)
+        c = stops[-1][1]
+        for i in range(len(stops) - 1):
+            p0, c0 = stops[i]
+            p1, c1 = stops[i + 1]
+            if p0 <= t <= p1:
+                f = (t - p0) / max(1e-6, p1 - p0)
+                c = tuple(c0[k] + (c1[k] - c0[k]) * f
+                          for k in range(3))
+                break
+        px[0, y] = tuple(int(round(v)) for v in c)
+    return strip.resize((w_, h_))
+
+# ---------------------------------------------------------------- backdrop
+
+# ------------------------------------------------------- sun & sky
+# The full span of the day behind the droplets (Boss, 2026-12-15):
+# a real sun arcing left/sunrise -> right/sunset over Wyoming, PA,
+# the sky keyed to its altitude, a moon on the same arc at night.
+# Solar math adapted from the time view's frame-lab sun.py (NOAA
+# approximation, ~2 min accuracy — plenty for design work).
+
+from datetime import date as _date
+
+_LAT, _LON = 41.3122, -75.8366
+
+def _sun_event(day, sunrise):
+    import math as _m
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    N = day.timetuple().tm_yday
+    lng_hour = _LON / 15.0
+    t = N + ((6 if sunrise else 18) - lng_hour) / 24.0
+    M = 0.9856 * t - 3.289
+    L = (M + 1.916 * _m.sin(_m.radians(M))
+         + 0.020 * _m.sin(_m.radians(2 * M)) + 282.634) % 360
+    RA = _m.degrees(_m.atan(0.91764 * _m.tan(_m.radians(L)))) % 360
+    RA += (_m.floor(L / 90) * 90 - _m.floor(RA / 90) * 90)
+    RA /= 15.0
+    sin_dec = 0.39782 * _m.sin(_m.radians(L))
+    cos_dec = _m.cos(_m.asin(sin_dec))
+    cos_h = ((_m.cos(_m.radians(90.833))
+              - sin_dec * _m.sin(_m.radians(_LAT)))
+             / (cos_dec * _m.cos(_m.radians(_LAT))))
+    cos_h = max(-1.0, min(1.0, cos_h))
+    Hh = _m.degrees(_m.acos(cos_h))
+    if sunrise:
+        Hh = 360 - Hh
+    Hh /= 15.0
+    T = Hh + RA - 0.06571 * t - 6.622
+    ut = T - lng_hour
+    midnight_utc = datetime(day.year, day.month, day.day,
+                            tzinfo=ZoneInfo("UTC"))
+    local = (midnight_utc + timedelta(hours=ut)).astimezone(
+        ZoneInfo("America/New_York"))
+    while local.date() < day:
+        local += timedelta(days=1)
+    while local.date() > day:
+        local -= timedelta(days=1)
+    return local
+
+def _sun_times(day):
+    sr = _sun_event(day, True)
+    ss = _sun_event(day, False)
+    noon = sr + (ss - sr) / 2
+    N = day.timetuple().tm_yday
+    decl = 23.45 * math.sin(math.radians(360 * (284 + N) / 365.0))
+    max_alt = 90.0 - _LAT + decl
+    dec = lambda d: d.hour + d.minute / 60.0 + d.second / 3600.0
+    return dec(sr), dec(ss), dec(noon), max_alt
+
+H_SR, H_SS, H_NOON, MAX_ALT = _sun_times(_date(2026, 12, 15))
+
+def sun_alt(hour):
+    """Sun altitude in degrees at a decimal hour (Dec 15 curve)."""
+    if H_SR <= hour <= H_SS:
+        return MAX_ALT * math.sin(math.pi * (hour - H_SR)
+                                  / (H_SS - H_SR))
+    span = 24 - H_SS + H_SR
+    q = ((hour - H_SS) if hour > H_SS else (hour + 24 - H_SS)) / span
+    return -15.0 * math.sin(math.pi * q)
+
+def darkness(hour):
+    """0 = full day, 1 = deep night (smoothstep on altitude)."""
+    t = max(0.0, min(1.0, (3.5 - sun_alt(hour)) / 15.0))
+    return t * t * (3 - 2 * t)
+
+def fmt_time(h):
+    h = h % 24
+    hh = int(h)
+    mm = int(round((h - hh) * 60))
+    if mm == 60:
+        hh, mm = (hh + 1) % 24, 0
+    return f"{hh % 12 or 12}:{mm:02d} {'AM' if hh < 12 else 'PM'}"
+
+# sky gradient stops (t = 0, .34, .60, .80, 1) keyed by sun altitude
+SKY_KEYS = [
+    (-16.0, [(8, 14, 40), (16, 26, 62), (34, 44, 88),
+             (26, 44, 66), (14, 30, 40)]),
+    (-8.0,  [(24, 36, 82), (52, 68, 120), (104, 102, 148),
+             (66, 84, 96), (28, 50, 56)]),
+    (-2.5,  [(50, 82, 146), (104, 126, 178), (216, 150, 128),
+             (150, 130, 96), (66, 94, 72)]),
+    (1.5,   [(86, 158, 226), (140, 198, 242), (246, 214, 168),
+             (196, 222, 158), (140, 220, 140)]),
+    (8.0,   [(100, 184, 238), (150, 214, 248), (226, 244, 252),
+             (198, 242, 204), (152, 232, 152)]),
+    (26.0,  [(104, 192, 242), (152, 218, 249), (224, 246, 255),
+             (198, 244, 206), (154, 234, 154)]),
+]
+
+def sky_stops(hour):
+    alt = sun_alt(hour)
+    keys = SKY_KEYS
+    if alt <= keys[0][0]:
+        cols = keys[0][1]
+    elif alt >= keys[-1][0]:
+        cols = keys[-1][1]
+    else:
+        for i in range(len(keys) - 1):
+            a0, c0 = keys[i]
+            a1, c1 = keys[i + 1]
+            if a0 <= alt <= a1:
+                t = (alt - a0) / (a1 - a0)
+                cols = [lerp(x, y, t) for x, y in zip(c0, c1)]
+                break
+    cols = list(cols)
+    # descending sun warms the horizon band (sunset is not dawn run
+    # backwards)
+    if hour > H_NOON and alt < 7:
+        w = 0.30 * (1 - max(0.0, alt) / 7.0)
+        cols[2] = lerp(cols[2], (255, 166, 92), w)
+        cols[3] = lerp(cols[3], (240, 170, 110), w)
+    return [(0.00, cols[0]), (0.34, cols[1]), (0.60, cols[2]),
+            (0.80, cols[3]), (1.00, cols[4])]
+
+def _glow_sprite(size, rgb, peak, power=2.0):
+    import numpy as np
+    yy, xx = np.mgrid[0:size, 0:size]
+    r = np.sqrt((xx - size / 2) ** 2 + (yy - size / 2) ** 2) \
+        / (size / 2)
+    a = np.clip(1 - r, 0, 1) ** power * peak
+    arr = np.zeros((size, size, 4), np.uint8)
+    arr[..., 0], arr[..., 1], arr[..., 2] = rgb
+    arr[..., 3] = a.astype(np.uint8)
+    return Image.fromarray(arr, "RGBA")
+
+WX_TREAT = {
+    "clear":    dict(desat=0.0,  dim=1.0,  sun=1.0,  precip=None,
+                     cloud=None, cloud_dark=None, cloud_a=0),
+    "overcast": dict(desat=0.58, dim=0.86, sun=0.45, precip=None,
+                     cloud=(168, 178, 192), cloud_dark=(104, 114, 130),
+                     cloud_a=150, blur=88),
+    "rain":     dict(desat=0.62, dim=0.82, sun=0.25, precip="rain",
+                     cloud=(112, 124, 140), cloud_dark=(74, 86, 104),
+                     cloud_a=165, blur=80),
+    "snow":     dict(desat=0.38, dim=1.05, sun=0.40, precip="snow",
+                     cloud=(228, 234, 242), cloud_dark=(168, 180, 198),
+                     cloud_a=138, blur=96),
+}
+
+def wx_from_wmo(code):
+    """Open-Meteo WMO code -> droplets condition. The production
+    feed reads the same wx_cache.json the classic board keeps."""
+    if code in (0, 1):
+        return "clear"
+    if code in (2, 3, 45, 48):
+        return "overcast"
+    if code in (71, 73, 75, 77, 85, 86):
+        return "snow"
+    return "rain"   # drizzle, rain, showers, thunder -> rain
+
+def weather_layer(hour, t, weather):
+    """Clouds + precipitation on a transparency. In production
+    this rides the animated middle layer with the underlay and
+    the beads, so the weather moves smoothly while the droplets
+    stay baked. Rain and snow fall BEHIND the glass: the board
+    is a window, and the day stays dry inside it."""
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if weather == "clear":
+        return layer
+    tr = WX_TREAT[weather]
+    cl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(cl)
+    rngc = random.Random(1234)
+    drift = (t * 7) % 900
+    for _ in range(26):
+        cx = (rngc.uniform(0, W + 1200) + drift) % (W + 1200) - 600
+        cy = rngc.uniform(30, 540)
+        rx = rngc.uniform(340, 780)
+        ry = rx * 0.34
+        cd.ellipse([cx - rx, cy - ry, cx + rx, cy + ry],
+                   fill=tr["cloud_dark"] + (int(tr["cloud_a"] * 0.8),))
+        cd.ellipse([cx - rx * 0.92, cy - ry * 1.5, cx + rx * 0.92,
+                    cy + ry * 0.4],
+                   fill=tr["cloud"] + (tr["cloud_a"],))
+    # soft and diffuse (Boss): a long blur melts the puffs into
+    # one breathing cloud mass
+    layer.alpha_composite(cl.filter(
+        ImageFilter.GaussianBlur(tr.get("blur", 55))))
+    d = ImageDraw.Draw(layer)
+    if tr["precip"] == "rain":
+        rngr = random.Random(777)
+        for _ in range(150):
+            x0 = rngr.uniform(0, W + 300)
+            y0 = rngr.uniform(0, H + 240)
+            ln = rngr.uniform(52, 96)
+            spd = rngr.uniform(760, 1080)
+            y = (y0 + t * spd) % (H + 240) - 120
+            x = x0 - y * 0.12
+            d.line([x, y, x - ln * 0.22, y + ln],
+                   fill=(198, 220, 242, 84), width=3)
+    elif tr["precip"] == "snow":
+        rngs2 = random.Random(555)
+        for _ in range(120):
+            x0 = rngs2.uniform(0, W)
+            y0 = rngs2.uniform(0, H + 120)
+            r = rngs2.uniform(3, 9)
+            spd = rngs2.uniform(55, 130)
+            ph = rngs2.uniform(0, 6.28)
+            y = (y0 + t * spd) % (H + 120) - 60
+            x = x0 + math.sin(t * 0.7 + ph) * 34
+            a = int(rngs2.uniform(90, 175))
+            d.ellipse([x - r, y - r, x + r, y + r],
+                      fill=(245, 249, 255, a))
+    return layer
+
+def background(hour, variant="pools", t=0.0, with_underlay=True,
+               weather="clear"):
+    alt = sun_alt(hour)
+    dk = darkness(hour)
+    img = vgrad((W, H), sky_stops(hour)).convert("RGBA")
+
+    # stars, fading in with darkness (deterministic field)
+    if dk > 0.03:
+        st = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sdd = ImageDraw.Draw(st)
+        rngs = random.Random(99)
+        for _ in range(240):
+            sx = rngs.uniform(0, W)
+            sy = (rngs.random() ** 1.4) * H * 0.74
+            sr_ = rngs.uniform(1.6, 4.4)
+            sa = int(dk * rngs.uniform(50, 190))
+            sdd.ellipse([sx - sr_, sy - sr_, sx + sr_, sy + sr_],
+                        fill=(235, 242, 255, sa))
+        img.alpha_composite(st)
+
+    rib = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(rib)
+    for (base_y, amp, col, alpha, thick) in [
+        (300, 90, (64, 224, 208), 46, 150),
+        (520, 120, (120, 230, 120), 38, 190),
+        (180, 70, (150, 130, 255), 32, 120),
+    ]:
+        pts_top, pts_bot = [], []
+        for x in range(-100, W + 101, 60):
+            yy = base_y + amp * math.sin(x / 620.0 + base_y)
+            pts_top.append((x, yy))
+            pts_bot.append((x, yy + thick))
+        rd.polygon(pts_top + pts_bot[::-1],
+                   fill=col + (int(alpha * (1 - 0.5 * dk)),))
+    img.alpha_composite(rib.filter(ImageFilter.GaussianBlur(46)))
+
+    horizon_y = H * 0.80
+    if alt > -2.5:
+        # the big sun, arcing sunrise-left to sunset-right
+        p = max(0.0, min(1.0, (hour - H_SR) / (H_SS - H_SR)))
+        sx = 430 + (W - 860) * p
+        sy = horizon_y - math.sin(math.pi * p) * H * 0.58
+        s = math.sin(math.pi * max(0.001, p)) ** 0.5
+        s *= WX_TREAT[weather]["sun"]   # cloud swallows the sun
+        scol = lerp((255, 158, 74), (255, 246, 218),
+                    max(0.0, min(1.0, alt / 18.0)))
+        wash = _glow_sprite(1500, scol, int(118 * s))
+        img.alpha_composite(wash, (int(sx - 750), int(sy - 750)))
+        core = _glow_sprite(620, scol, int(150 * s), power=1.4)
+        img.alpha_composite(core, (int(sx - 310), int(sy - 310)))
+        if abs(alt) < 5:  # horizon glow at dawn / dusk
+            hg = _glow_sprite(1700, (255, 170, 100),
+                              int(105 * (1 - abs(alt) / 5.0)))
+            img.alpha_composite(hg, (int(sx - 850),
+                                     int(horizon_y - 850)))
+    elif dk > 0.25:
+        # the moon takes the same arc through the night
+        span = 24 - H_SS + H_SR
+        q = ((hour - H_SS) if hour > H_SS
+             else (hour + 24 - H_SS)) / span
+        mx = 430 + (W - 860) * q
+        my = horizon_y - math.sin(math.pi * q) * H * 0.44
+        mg = _glow_sprite(760, (205, 222, 250),
+                          int(95 * dk * WX_TREAT[weather]["sun"]))
+        img.alpha_composite(mg, (int(mx - 380), int(my - 380)))
+        ml = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        md = ImageDraw.Draw(ml)
+        mr = 52
+        md.ellipse([mx - mr, my - mr, mx + mr, my + mr],
+                   fill=(233, 239, 249,
+                         int(172 * dk
+                             * (0.35 + 0.65
+                                * WX_TREAT[weather]["sun"]))))
+        # softened (v52): the disc's hard bright edge used to
+        # cross a droplet's rim without changing character,
+        # so the eye read the moon as pasted ON TOP of the
+        # glass even though it sits in the background layer.
+        # A hazier, dimmer low moon reads as what it is — a
+        # distant sky object behind the window.
+        ml = ml.filter(ImageFilter.GaussianBlur(5))
+        img.alpha_composite(ml)
+
+    # weather treatment: the whole sky mutes under cloud —
+    # desaturate + dim everything rendered so far (sky, sun,
+    # ribbons, stars). The droplets stay vivid against it:
+    # the household's day glows through the gloom.
+    if weather != "clear":
+        from PIL import ImageEnhance
+        tr = WX_TREAT[weather]
+        flat = img.convert("RGB")
+        flat = ImageEnhance.Color(flat).enhance(1 - tr["desat"])
+        flat = ImageEnhance.Brightness(flat).enhance(tr["dim"])
+        img = flat.convert("RGBA")
+        if weather == "snow":
+            # ground cover (Boss): a soft white fall over the
+            # low field, deepening toward the bottom edge
+            strip = Image.new("L", (1, 256))
+            for i in range(256):
+                strip.putpixel((0, i), int(112 * (i / 255) ** 1.6))
+            bh = int(H * 0.42)
+            band = Image.merge("RGBA", (
+                Image.new("L", (W, bh), 238),
+                Image.new("L", (W, bh), 244),
+                Image.new("L", (W, bh), 252),
+                strip.resize((W, bh))))
+            gw = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            gw.alpha_composite(band, (0, H - bh))
+            img.alpha_composite(gw)
+
+    if variant == "hills":
+        # two hills — distinct, but together. Left carries TOGETHER
+        # and is warm sand (rose glass over green grass mixes to
+        # mud); right carries KELSIE and stays green. Both sink
+        # toward night tones as the light goes.
+        # (Kelsie, v19 review: they read as "misplaced circles" —
+        # variants below are the alternatives she asked for.)
+        hills = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hills)
+        sand = lerp((222, 170, 108), (64, 58, 92), dk) + (132,)
+        grn = lerp((82, 188, 94), (26, 62, 74), dk) + (128,)
+        hd.ellipse([-350, H - 640, 2350, H + 520], fill=sand)
+        hd.ellipse([1750, H - 560, 4250, H + 580], fill=grn)
+        img.alpha_composite(hills.filter(ImageFilter.GaussianBlur(6)))
+        hd2 = ImageDraw.Draw(img)
+        ga = int(85 * (1 - 0.45 * dk))
+        hd2.arc([-350, H - 640, 2350, H + 520], 185, 303,
+                fill=(255, 255, 255, ga), width=4)
+        hd2.arc([1750, H - 560, 4250, H + 580], 224, 325,
+                fill=(255, 255, 255, int(78 * (1 - 0.45 * dk))),
+                width=4)
+    elif variant == "shore":
+        # ONE continuous rolling shoreline — the two grounds become
+        # a single landmass (distinct but together, literally), with
+        # a nearer darker ridge for depth. No circles.
+        shore = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sdd = ImageDraw.Draw(shore)
+        crest = []
+        for x in range(0, W + 1, 40):
+            y = (H - 360 + 95 * math.sin(x / 880 + 1.1)
+                 + 46 * math.sin(x / 347 + 0.4))
+            crest.append((x, y))
+        far = lerp((104, 198, 110), (34, 68, 80), dk) + (150,)
+        sdd.polygon(crest + [(W, H), (0, H)], fill=far)
+        crest2 = []
+        for x in range(0, W + 1, 40):
+            y = (H - 130 + 40 * math.sin(x / 640 + 3.4)
+                 + 22 * math.sin(x / 291 + 1.2))
+            crest2.append((x, y))
+        near = lerp((74, 168, 84), (22, 50, 62), dk) + (175,)
+        sdd.polygon(crest2 + [(W, H), (0, H)], fill=near)
+        img.alpha_composite(shore.filter(ImageFilter.GaussianBlur(3)))
+        hd2 = ImageDraw.Draw(img)
+        hd2.line(crest, fill=(255, 255, 255,
+                              int(64 * (1 - 0.45 * dk))), width=4)
+    # variant "pools": no ground at all — clusters get soft color
+    # pools of light under their bubbles in render() instead.
+
+    if with_underlay:
+        img.alpha_composite(underlay_layer(hour, t))
+    # v56: one dither over the finished background — the
+    # weather treatment's enhance ops and the glow sprites
+    # re-quantize the sky after vgrad's own dither, so the
+    # last word before the glass goes on is a fresh noise
+    # field. Fixed seed: identical every render.
+    return _dither(img)
+
+def underlay_layer(hour, t=0.0):
+    """Soft bubbles floating behind everything (Kelsie, 2026-12-15).
+    The old sparkle motif — an arc with a dot under it — read as
+    "weird boobies" to her and is GONE. These are plain luminous
+    discs: faint fill, a soft rim of light, a gentle top glow, the
+    whole layer blurred a touch so they sit out of focus. They
+    RISE slowly with the hour, and drift with t when animated.
+    As its own layer, this is the piece that becomes a snowd-style
+    live underlay daemon in the layered production design."""
+    dk = darkness(hour)
+    und = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ud = ImageDraw.Draw(und)
+    rngu = random.Random(31)
+    fade = 1 - 0.30 * dk
+
+    def _ubub(bx, by, br, tint, strength):
+        a_fill = int(21 * strength * fade)
+        ud.ellipse([bx - br, by - br, bx + br, by + br],
+                   fill=tint + (a_fill,))
+        a_rim = int(52 * strength * fade)
+        ud.ellipse([bx - br, by - br, bx + br, by + br],
+                   outline=(255, 255, 255, a_rim),
+                   width=max(2, int(br * 0.055)))
+        # soft top glow — a squashed, offset wash, NOT a dot
+        gw, gh = br * 1.15, br * 0.52
+        ud.ellipse([bx - gw / 2, by - br * 0.78 - gh / 2,
+                    bx + gw / 2, by - br * 0.78 + gh / 2],
+                   fill=(255, 255, 255, int(a_rim * 0.5)))
+
+    for _ in range(17):
+        br = rngu.uniform(26, 130)
+        bx0 = rngu.uniform(0, W)
+        rate = rngu.uniform(14, 42)          # px per hour, rising
+        base_y = rngu.uniform(0, H + 400)
+        phase = rngu.uniform(0, 6.28)
+        tint = rngu.choice([(255, 255, 255), (210, 235, 255),
+                            (255, 240, 220), (225, 250, 235)])
+        # animation drift: a wide spread of speeds — some bubbles
+        # barely creep, some sail (Boss: "most are static, they can
+        # move a bit more, some fast some slow") — plus a per-bubble
+        # sway with its own amplitude and frequency
+        speed = rngu.uniform(8, 45)
+        sway_a = rngu.uniform(10, 34)
+        sway_f = rngu.uniform(0.3, 0.8)
+        by = (base_y - hour * rate - t * speed) % (H + 400) - 200
+        bx = bx0 + math.sin(t * sway_f + phase) * sway_a
+        _ubub(bx, by, br, tint, rngu.uniform(0.6, 1.15))
+    # hero bubbles: three on deliberate tracks that carry them UNDER
+    # the big glass droplets during an animated clip, so the glass
+    # refraction visibly bends them as they pass beneath (Boss's
+    # ask: the underlay should highlight the bubbles' transparency)
+    for (sx, sy, vx, vy, br) in [
+            (2430, 1270, 56, -40, 95),    # under Ramen ~t=9
+            (660, 2080, 48, -27, 80),     # under Photograph ~t=10
+            (1680, 1180, 44, -42, 64)]:   # under Cardboard ~t=9
+        _ubub(sx + vx * t, sy + vy * t, br, (255, 255, 255), 1.55)
+    return und.filter(ImageFilter.GaussianBlur(3))
+
+# ---------------------------------------------------------------- glass
+
+def blob_points(cx, cy, R, seed, squash=0.96):
+    """Amorphous blob outline: polar harmonics, deterministic per seed."""
+    rng = random.Random(seed)
+    h1 = (rng.uniform(0.020, 0.034), rng.uniform(0, 6.28), 3)
+    h2 = (rng.uniform(0.012, 0.022), rng.uniform(0, 6.28), 5)
+    h3 = (rng.uniform(0.008, 0.016), rng.uniform(0, 6.28), 2)
+    pts = []
+    for i in range(121):
+        th = 2 * math.pi * i / 120
+        rr = R * (1 + h1[0] * math.sin(h1[2] * th + h1[1])
+                  + h2[0] * math.sin(h2[2] * th + h2[1])
+                  + h3[0] * math.sin(h3[2] * th + h3[1]))
+        pts.append((cx + rr * math.cos(th), cy + rr * math.sin(th) * squash))
+    return pts
+
+def _path_at(pts, cx, cy, f):
+    """The same blob scaled toward its center by factor f."""
+    return [(cx + (x - cx) * f, cy + (y - cy) * f) for (x, y) in pts]
+
+def _resize_rgba(img, size):
+    """Resize an RGBA image without the dark fringe a plain resize
+    bleeds in from transparent-black pixels (PIL resamples RGB and A
+    independently, so the black RGB of fully transparent pixels
+    contaminates the silhouette — it drew a thin dark contour around
+    every bubble that survived three rounds of 'rim removal').
+    Premultiply by alpha, resize, unpremultiply."""
+    import numpy as np
+    a = np.asarray(img).astype(np.float32)
+    al = a[..., 3:4] / 255.0
+    a[..., :3] *= al
+    tmp = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8),
+                          "RGBA").resize(size, Image.LANCZOS)
+    a = np.asarray(tmp).astype(np.float32)
+    al = a[..., 3:4] / 255.0
+    a[..., :3] = np.clip(a[..., :3] / np.where(al == 0, 1.0, al),
+                         0, 255)
+    return Image.fromarray(a.astype(np.uint8), "RGBA")
+
+def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
+                 squash=0.96, flat=False):
+    """Composite one glass blob onto img (img is the live canvas, so the
+    backdrop crop refracts whatever is already beneath)."""
+    pts = blob_points(cx, cy, R, seed, squash)
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    pad = R * 0.22
+    x0, y0 = int(min(xs) - pad), int(min(ys) - pad)
+    x1, y1 = int(max(xs) + pad), int(max(ys) + pad)
+    tw, th = x1 - x0, y1 - y0
+
+    # (drop shadows live in render() now — a tile-clipped shadow cut
+    #  off at the tile edge; Boss caught it in v9)
+    # --- tile at supersample
+    TW, TH = tw * SS, th * SS
+    lpts = [((x - x0) * SS, (y - y0) * SS) for (x, y) in pts]
+    lcx, lcy = (cx - x0) * SS, (cy - y0) * SS
+    mask = Image.new("L", (TW, TH), 0)
+    ImageDraw.Draw(mask).polygon(lpts, fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(2.0 * SS))
+    # inner mask: ramps from 0 at the rim to full a little way inside.
+    # Every interior light/shade layer is clipped by THIS, never by
+    # the hard mask — so shading feathers out before it reaches the
+    # rim instead of visibly clipping against the border (Boss, v10).
+    inner = mask.filter(ImageFilter.GaussianBlur(5 * SS)).point(
+        lambda v: 0 if v < 118 else min(255, (v - 118) * 4))
+
+    tile = Image.new("RGBA", (TW, TH), (0, 0, 0, 0))
+
+    # 1) refracted backdrop: crop a slightly smaller, shifted region of
+    #    the canvas and stretch it to the tile — the world bends a
+    #    little inside the glass.
+    shrink = 0.045
+    sx0 = int(cx - (cx - x0) * (1 - shrink) + R * 0.020)
+    sy0 = int(cy - (cy - y0) * (1 - shrink) + R * 0.030)
+    sx1 = int(cx + (x1 - cx) * (1 - shrink) + R * 0.020)
+    sy1 = int(cy + (y1 - cy) * (1 - shrink) + R * 0.030)
+    sx0, sy0 = max(0, sx0), max(0, sy0)
+    sx1, sy1 = min(W, sx1), min(H, sy1)
+    back = img.crop((sx0, sy0, sx1, sy1)).resize((TW, TH), Image.BICUBIC)
+    back = back.filter(ImageFilter.GaussianBlur(1.1 * SS))
+    from PIL import ImageEnhance
+    back = ImageEnhance.Color(back.convert("RGB")).enhance(1.22) \
+        .convert("RGBA")
+    # alpha_composite, NOT paste: paste-with-mask blends the source
+    # RGB toward transparent black across the mask's soft fringe,
+    # leaving the fringe PREMULTIPLIED — every later composite then
+    # treats it as straight alpha and darkens it a second time.
+    # That double-darkened fringe was the "harsh line" around every
+    # bubble (proven on a flat-background test bubble: a luminance
+    # dip below BOTH interior and background, exactly at the edge).
+    if flat:
+        # LAYERED MODE (Boss's design, v24): no backdrop to refract —
+        # the tile is a transparency layer. The body is the dye color
+        # at partial alpha; whatever moves beneath (the live underlay
+        # daemon) shows through by plain compositing. Static
+        # transparency instead of dynamic glass — accepted trade,
+        # keeps the animated layer cheap.
+        body_a = 42 if (done or ghost) else 89   # 35% opaque (Boss)
+        body = Image.new("RGBA", (TW, TH),
+                         mix(color, (255, 255, 255), 0.18) + (255,))
+        body.putalpha(mask.point(lambda v: v * body_a // 255))
+        tile.alpha_composite(body)
+    else:
+        back.putalpha(mask)
+        tile.alpha_composite(back)
+
+        # 2) dye wash — lerp the refracted backdrop toward the
+        #    cluster color. The lerp keeps the backdrop's shapes and
+        #    luminance, so the world still bends through the glass.
+        #    (An HSV hue-swing was tried in v8: blue->amber travels
+        #    through green and split two-tone over mixed backdrops.
+        #    Reverted. The one backdrop a lerp can't survive is rose
+        #    over green — complements — so the TOGETHER cluster's
+        #    hill is warm sand, not grass: see background().)
+        dye_amt = 0.10 if (done or ghost) else 0.42
+        dye = Image.new("RGBA", (TW, TH),
+                        mix(color, (255, 255, 255), 0.18) + (255,))
+        tile = Image.composite(Image.blend(tile, dye, dye_amt),
+                               tile, mask)
+
+    # 3) soft top light — a cosine falloff across the WHOLE height,
+    #    so the light dies out asymptotically and never draws its own
+    #    edge across the bubble (v9's ended mid-bubble; Boss saw the
+    #    line)
+    light = Image.new("RGBA", (TW, TH), (0, 0, 0, 0))
+    lg = Image.new("L", (1, TH))
+    for yy in range(TH):
+        t = yy / TH
+        a = int(64 * (0.5 + 0.5 * math.cos(math.pi * t)) ** 1.5)
+        lg.putpixel((0, yy), a if not (done or ghost) else a // 2)
+    la = lg.resize((TW, TH))
+    white = Image.new("RGBA", (TW, TH), (255, 255, 255, 255))
+    white.putalpha(Image.composite(la, Image.new("L", (TW, TH), 0),
+                                   inner))
+    tile.alpha_composite(white.filter(ImageFilter.GaussianBlur(6 * SS)))
+
+    # 4) caustic pool — light gathered at the bottom of the blob.
+    #    Built as an alpha map over a constant color: blurring an RGBA
+    #    layer blends its RGB toward transparent-black and fringes grey.
+    from PIL import ImageChops
+    # v53 (proactive, after Boss's v51 stamp catch): the pool was
+    # the same centered ellipse on every droplet — same width,
+    # same depth, same peak — so every bottom wore an identical
+    # pale bowl. Seed-vary its drift, size, depth and strength
+    # around the old averages (look preserved, stamp gone), and
+    # add a smaller second lobe so the pool's edge is never a
+    # clean ellipse arc. Light still gathers low; where exactly
+    # is each droplet's own business.
+    rng_c = random.Random(seed ^ 0xCA05)
+    caus_l = Image.new("L", (TW, TH), 0)
+    cd = ImageDraw.Draw(caus_l)
+    cw = TW * (0.29 + 0.06 * rng_c.random())
+    chh = TH * (0.125 + 0.03 * rng_c.random())
+    ccx = lcx + TW * (rng_c.random() - 0.5) * 0.07
+    ccy = lcy + TH * (0.29 + 0.035 * rng_c.random())
+    lw = cw * (0.45 + 0.25 * rng_c.random())
+    lh = chh * (0.55 + 0.30 * rng_c.random())
+    lx = ccx + (rng_c.random() - 0.5) * cw * 0.9
+    ly = ccy + (rng_c.random() - 0.5) * chh * 0.8
+    # softened (v55, Boss: the pool "looks harsh and doesn't
+    # blend into the droplet" — same complaint as the v54
+    # sheen, same cure): a filled ellipse, however blurred,
+    # keeps a plateau at full strength with a visible edge
+    # where the blur gives out. The pool is now RINGS — 16
+    # concentric ellipses whose alpha follows a smooth
+    # falloff, brightest at the heart and melting to nothing
+    # at the rim, so there is no plateau and no edge to see.
+    # Bigger blur, lower peak, and the light itself is
+    # tinted toward the droplet's own dye, so it reads as
+    # light gathered INSIDE the glass instead of a warm
+    # white patch sitting under it.
+    def _pool(cx_, cy_, w_, h_, top):
+        for i in range(16):
+            s = 1.0 - i * (0.88 / 15)
+            v = int(top * (1 - s ** 1.6) ** 1.2)
+            cd.ellipse([cx_ - w_ * s, cy_ - h_ * s,
+                        cx_ + w_ * s, cy_ + h_ * s], fill=v)
+    _pool(ccx, ccy, cw, chh, 255)
+    _pool(lx, ly, lw, lh, 165)
+    caus_l = caus_l.filter(
+        ImageFilter.GaussianBlur((13.0 + 4.0 * rng_c.random()) * SS))
+    caus_l = ImageChops.multiply(caus_l, inner)
+    peak = int((34 + 10 * rng_c.random()) if (done or ghost)
+               else (58 + 14 * rng_c.random()))
+    caus_l = caus_l.point(lambda v: v * peak // 255)
+    caus = Image.new("RGBA", (TW, TH),
+                     mix((255, 252, 235), color, 0.38) + (255,))
+    caus.putalpha(caus_l)
+    tile.alpha_composite(caus)
+
+    # 5) (removed in v13) — there used to be a dark "inner shade" arc
+    #    here, but the path fractions 0.52–0.98 run along the BOTTOM
+    #    and LEFT perimeter, not the top: it was a dark line hugging
+    #    the inside of the bottom half of every bubble. Boss caught
+    #    it in v11/v12 close-ups even after the rim strokes were
+    #    deleted. The bottom now gets the same treatment as the top:
+    #    clean edge, light effects only (caustic below, sheen above).
+
+    # 6) NO rim strokes at all (Boss, v11 review: the contour line
+    #    around the bottom of every bubble read as a harsh border in
+    #    his close-up clip — removed entirely). The edge is defined
+    #    only by the dye, the refraction, and the soft mask. What
+    #    stays is the bright sheen hugging the top-left INSIDE the
+    #    glass — a light effect, not an outline.
+    #    (A luminous-edge/halo treatment was tried in v17 from a
+    #    reference kit — Boss called it a regression; reverted.)
+    rim = Image.new("RGBA", (TW, TH), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(rim)
+    n = len(lpts)
+    faint = 70 if (done or ghost) else 92
+    for (lo, hi, wdt, alp) in [(0.555, 0.955, 2.2, faint),
+                               (0.60, 0.915, 1.6, faint + 22),
+                               (0.65, 0.865, 1.2, faint + 42)]:
+        seg = [lpts[i] for i in range(n) if lo <= i / n <= hi]
+        rd.line(seg, fill=(255, 255, 255, alp), width=int(wdt * SS),
+                joint="curve")
+    tile.alpha_composite(rim)
+
+    # 7) specular — a bright band hugging the top-left rim (light on
+    #    the glass edge, not a floating oval), plus one pinpoint.
+    #    Alpha-map construction, same anti-fringe rule as the caustic.
+    streak_l = Image.new("L", (TW, TH), 0)
+    sld2 = ImageDraw.Draw(streak_l)
+    arc = _path_at(lpts, lcx, lcy, 0.865)
+    n2 = len(arc)
+    seg = [arc[i] for i in range(n2) if 0.555 <= i / n2 <= 0.815]
+    # softened (v54, Boss: the shimmer line reads harsh): the
+    # band used to be one uniform-alpha stroke — a painted
+    # line with hard ends. Now it is drawn in pieces under a
+    # raised-cosine envelope (brightest mid-span, melting to
+    # ~15% at both ends), a touch wider, blurred nearly
+    # double, and its peak alpha drops 150 -> 108. A sheen,
+    # not a stripe.
+    nseg = max(2, len(seg) - 1)
+    for i in range(nseg):
+        t = (i + 0.5) / nseg
+        env = 0.15 + 0.85 * math.sin(math.pi * t) ** 1.2
+        sld2.line([seg[i], seg[i + 1]], fill=int(255 * env),
+                  width=int(R * 0.058 * SS), joint="curve")
+    streak_l = streak_l.filter(ImageFilter.GaussianBlur(8 * SS))
+    streak_l = ImageChops.multiply(streak_l, inner)
+    speak = 78 if (done or ghost) else 108
+    streak_l = streak_l.point(lambda v: v * speak // 255)
+    streak = Image.new("RGBA", (TW, TH), (255, 255, 255, 255))
+    streak.putalpha(streak_l)
+    tile.alpha_composite(streak)
+    # the glint (v51, Boss: "a harsh white dot in the same
+    # spot on every droplet — uncanny"): the old pinpoint
+    # was a near-opaque circle at a FIXED tile offset with a
+    # 1.6 px blur. Now it rides the droplet's own rim arc —
+    # a seed-chosen spot inside the streak's span, stretched
+    # along the rim tangent, feathered hard, peak alpha
+    # nearly halved. Same light source, but each droplet
+    # catches it where its own curve says it should.
+    rng_g = random.Random(seed ^ 0x61A7)
+    gi = int((0.60 + 0.17 * rng_g.random()) * (n2 - 1))
+    gi = max(2, min(n2 - 3, gi))
+    gx, gy = arc[gi]
+    tx_, ty_ = arc[gi + 2][0] - arc[gi - 2][0], \
+        arc[gi + 2][1] - arc[gi - 2][1]
+    tang = math.degrees(math.atan2(ty_, tx_))
+    grx = R * (0.046 + 0.016 * rng_g.random()) * SS
+    gry = grx * 0.40
+    gs = int(grx * 4) + 8
+    glint = Image.new("L", (gs, gs), 0)
+    gd = ImageDraw.Draw(glint)
+    gd.ellipse([gs / 2 - grx, gs / 2 - gry, gs / 2 + grx, gs / 2 + gry],
+               fill=255)
+    glint = glint.filter(ImageFilter.GaussianBlur(3.0 * SS))
+    glint = glint.rotate(-tang, resample=Image.BICUBIC, center=(gs / 2, gs / 2))
+    pin_l = Image.new("L", (TW, TH), 0)
+    pin_l.paste(glint, (int(gx - gs / 2), int(gy - gs / 2)))
+    pin_l = ImageChops.multiply(pin_l, mask)
+    ppeak = 80 if (done or ghost) else 120
+    pin_l = pin_l.point(lambda v: v * ppeak // 255)
+    pin = Image.new("RGBA", (TW, TH), (255, 255, 255, 255))
+    pin.putalpha(pin_l)
+    tile.alpha_composite(pin)
+
+    tile = _resize_rgba(tile, (tw, th))
+    img.alpha_composite(tile, (x0, y0))
+
+def fit_label(draw, label, R, squash):
+    """Largest font whose wrapped lines fit the blob's chords with
+    real breathing room (v10's fit let 'Photograph listing items'
+    crowd the rim — Boss). Returns (fnt, lines, block_h, lh, fsize)."""
+    ry = R * squash
+    max_lines = 5 if R > 230 else 4
+    fsize = max(40, min(118, R * 0.40))
+    while True:
+        fnt = font(fsize, 800)
+        lines = wrap(draw, label, fnt, R * 1.44)
+        asc, desc = fnt.getmetrics()
+        lh = (asc + desc) * 1.04
+        block_h = lh * len(lines)
+        fits = len(lines) <= max_lines and block_h <= ry * 1.32
+        if fits:
+            for i, ln in enumerate(lines):
+                off = (i + 0.5) * lh - block_h / 2
+                chord = 2 * R * math.sqrt(
+                    max(0.0, 1 - (off / ry) ** 2)) * 0.88
+                if draw.textlength(ln, font=fnt) > chord:
+                    fits = False
+                    break
+        if fits or fsize <= 27:
+            return fnt, lines, block_h, lh, fsize
+        fsize *= 0.92
+
+def _bottom_margin(draw, label, R, sq, sub=None):
+    """Px between the lowest glyph (sub-line included, on
+    bubble_text's own sub model) and the blob's inner bottom,
+    allowing a 6% inward dip for the polar harmonics. This
+    is the number Boss sees — negative means text crosses
+    the rim."""
+    _f, _l, block_h, _lh, _fs = fit_label(draw, label, R, sq)
+    bottom = -(R * 0.09 if sub else 0.0) + block_h / 2 \
+        + (R * 0.255 + 46 if sub else 0.0)
+    return R * sq * 0.94 - bottom
+
+
+def choose_squash(draw, label, R, sub=None):
+    """Blobs grow taller when a label needs the room (Boss,
+    v49): the old rule picked the FLATTEST squash whose font
+    cleared 42 px, so a 3–4 line label could fit on paper
+    while its last line crowded — or crossed — the blob's
+    bottom rim. Now the squash is driven by the true bottom
+    margin: step up until the lowest glyph clears the rim
+    by ~24 px, font still legible. One- and two-line labels
+    stay at the stock 0.96 — tallness is earned by content,
+    not sprayed. (First cut compared the block against
+    1.18× the HALF-height — a full height against a half —
+    and chased its own tail growing radii; the margin is
+    the honest measure.)"""
+    for sq in (0.96, 1.05, 1.14, 1.23, 1.32):
+        if _bottom_margin(draw, label, R, sq, sub) >= 24 \
+                and fit_label(draw, label, R, sq)[4] >= 42:
+            return sq
+    return 1.32
+
+def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
+                squash=0.96):
+    d = ImageDraw.Draw(img)
+    fnt, lines, block_h, lh, _fs = fit_label(d, label, R, squash)
+    ink = (DONE_NOW + (205,)) if (done or ghost) else (INK_NOW + (255,))
+    y0 = cy - (R * 0.09 if sub else 0) - block_h / 2
+    # soft dark shadow under the glyphs (Boss, v41): SN Pro read
+    # a little hard on the pale glass — not thinness (it lays
+    # MORE ink than Nunito Sans at the same weight) but contrast:
+    # the letters floated. A blurred dark pass dropped just
+    # below the text grounds them against the bright bubble.
+    sub_h = R * 0.20 + R * 0.055 + 46 if sub else 0
+    bx0 = max(0, int(cx - R * 1.05))
+    by0 = max(0, int(y0 - 26))
+    bx1 = min(W, int(cx + R * 1.05))
+    by1 = min(H, int(y0 + block_h + sub_h + 30))
+    sh = Image.new("RGBA", (bx1 - bx0, by1 - by0), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh)
+    yy = y0 - by0 + 5
+    for ln in lines:
+        w_ = d.textlength(ln, font=fnt)
+        sd.text((cx - w_ / 2 - bx0, yy), ln, font=fnt,
+                fill=(9, 40, 62, 105))
+        yy += lh
+    if sub:
+        sf0 = font(max(36, R * 0.20), 700)
+        sw0 = d.textlength(sub, font=sf0)
+        sy0 = cy - (R * 0.09 if sub else 0) + block_h / 2 \
+            + R * 0.055
+        sd.text((cx - sw0 / 2 - bx0, sy0 - by0 + 5), sub, font=sf0,
+                fill=(9, 40, 62, 70))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(5)),
+                        (bx0, by0))
+    d = ImageDraw.Draw(img)
+    y = y0
+    for ln in lines:
+        w_ = d.textlength(ln, font=fnt)
+        d.text((cx - w_ / 2, y + 3), ln, font=fnt,
+               fill=(255, 255, 255, HALO_NOW))
+        d.text((cx - w_ / 2, y), ln, font=fnt, fill=ink)
+        y += lh
+    if sub:
+        sf = font(max(36, R * 0.20), 700)
+        sw_ = d.textlength(sub, font=sf)
+        sy = cy - (R * 0.09 if sub else 0) + block_h / 2 + R * 0.055
+        d.text((cx - sw_ / 2, sy), sub, font=sf,
+               fill=(DONE_NOW + (185,)) if (done or ghost)
+               else (SUB_NOW + (230,)))
+
+# ---------------------------------------------------------------- threads
+
+def _bezier(p1, p2, bend=0.16, n=61):
+    """The thread curve: a quadratic bezier bowing off the
+    straight line. Single source of truth — the static line, the
+    exported thread paths and the animated beads all ride it."""
+    x1, y1 = p1
+    x2, y2 = p2
+    mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+    dx, dy = x2 - x1, y2 - y1
+    dist = max(1.0, math.hypot(dx, dy))
+    nx, ny = -dy / dist, dx / dist
+    cxp, cyp = mx + nx * dist * bend, my + ny * dist * bend
+    pts = []
+    for i in range(n):
+        t = i / (n - 1)
+        x = (1 - t) ** 2 * x1 + 2 * (1 - t) * t * cxp + t ** 2 * x2
+        y = (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cyp + t ** 2 * y2
+        pts.append((x, y))
+    return pts
+
+def _inside_blob(x, y, blobs):
+    """blobs: (x, y, R, squash) tuples — elliptical hit test."""
+    for (bx, by, bR, bsq) in blobs:
+        dx = (x - bx) / (bR * 1.02)
+        dy = (y - by) / (bR * bsq * 1.02)
+        if dx * dx + dy * dy < 1.0:
+            return True
+    return False
+
+def draw_connection(img, p1, p2, bend=0.16, beads=True,
+                    blobs=None):
+    pts = _bezier(p1, p2, bend)
+    # SOFT everywhere first — the original pale recipe
+    soft = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ds = ImageDraw.Draw(soft)
+    ds.line(pts, fill=(30, 110, 140, 36), width=13)
+    ds.line(pts, fill=(255, 255, 255, 92), width=5)
+    img.alpha_composite(soft)
+    # BOLD only OUTSIDE the bubbles (Boss): the confident
+    # dual-tone line travels the open sky, then softens as it
+    # dives into a droplet — the blob interiors are punched
+    # out of the bold pass with a blurred mask, so the line
+    # fades at the rim instead of cliff-cutting.
+    bold = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    db = ImageDraw.Draw(bold)
+    db.line(pts, fill=(16, 60, 84, 105), width=15)
+    db.line(pts, fill=(255, 255, 255, 165), width=6)
+    if blobs:
+        from PIL import ImageChops
+        cut = Image.new("L", (W, H), 0)
+        dc = ImageDraw.Draw(cut)
+        for (bx, by, bR, bseed, bsq) in blobs:
+            dc.polygon(blob_points(bx, by, bR * 0.97, bseed, bsq),
+                       fill=255)
+        cut = cut.filter(ImageFilter.GaussianBlur(6))
+        bold.putalpha(ImageChops.subtract(bold.getchannel("A"),
+                                          cut))
+    img.alpha_composite(bold)
+    if beads:
+        simple = [(b[0], b[1], b[2], b[4]) for b in blobs] \
+            if blobs else None
+        for t in (0.3, 0.52, 0.74):
+            x, y = pts[int(t * 60)]
+            br = 9 + 5 * t
+            if simple and _inside_blob(x, y, simple):
+                ds2 = ImageDraw.Draw(img)
+                ds2.ellipse([x - br, y - br, x + br, y + br],
+                            outline=(255, 255, 255, 115), width=3)
+            else:
+                db2 = ImageDraw.Draw(img)
+                db2.ellipse([x - br - 2, y - br - 2, x + br + 2,
+                             y + br + 2], fill=(16, 60, 84, 70))
+                db2.ellipse([x - br, y - br, x + br, y + br],
+                            outline=(255, 255, 255, 170), width=3)
+
+# ---------------------------------------------------------------- chrome
+
+def caption(img, cx, cy, text, size=50):
+    # size < 50 when the placement shrank the pill to keep it
+    # out of the title/clock zones and clear of the glass
+    # (Boss, v50) — every dimension scales with the font.
+    d = ImageDraw.Draw(img)
+    k = size / 50
+    fnt = font(size, 800)
+    label = "  ".join(text.upper())
+    tw_ = d.textlength(label, font=fnt)
+    pad_x, pad_y = 40 * k, 20 * k
+    box = [cx - tw_ / 2 - pad_x, cy - 50 * k - pad_y,
+           cx + tw_ / 2 + pad_x, cy + 50 * k + pad_y]
+    pill = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(pill)
+    pd.rounded_rectangle(box, radius=52 * k, fill=(255, 255, 255, 92),
+                         outline=(255, 255, 255, 185), width=3)
+    pd.line([box[0] + 52 * k, box[1] + 3, box[2] - 52 * k, box[1] + 3],
+            fill=(255, 255, 255, 225), width=3)
+    img.alpha_composite(pill)
+    d = ImageDraw.Draw(img)
+    d.text((cx - tw_ / 2, cy - 37 * k), label, font=fnt,
+           fill=(8, 74, 104, 235))
+
+DAY_TITLE = "Tuesday"
+DAY_SUB = "December 15th"   # full write-out (Boss, v42)
+
+def title_block(img, day, subtitle, clock):
+    # tucked into the top-left corner, carved in. v42 (Boss):
+    # the etch alone didn't read as sunken — now a soft BLURRED
+    # dark cast sits above the glyphs (the carving's inner
+    # shadow), the hard dark rim and bright lower bevel stay,
+    # and the main fill goes slightly translucent so the sky
+    # ghosts through the letters like frosted glass.
+    fnt = font(168, 800)
+    cast = Image.new("RGBA", (1700, 330), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(cast)
+    cd.text((94, 24 - 12), day, font=fnt, fill=(6, 52, 78, 165))
+    img.alpha_composite(cast.filter(ImageFilter.GaussianBlur(8)),
+                        (0, 0))
+    d = ImageDraw.Draw(img)
+    d.text((94, 24 - 7), day, font=fnt, fill=(8, 64, 92, 230))
+    d.text((94, 24 + 5), day, font=fnt, fill=(255, 255, 255, 135))
+    d.text((94, 24), day, font=fnt, fill=(255, 255, 255, 242))
+    sf = font(54, 700)
+    d.text((99, 212 - 4), subtitle, font=sf, fill=(8, 64, 92, 205))
+    d.text((99, 212 + 3), subtitle, font=sf, fill=(255, 255, 255, 110))
+    d.text((99, 212), subtitle, font=sf, fill=(255, 255, 255, 235))
+    # clock pill, top right — which moment of the day this frame
+    # is. v45 (Boss): the text sat off-center (drawn from its
+    # top-left corner by PIL's default anchor, so the glyph box
+    # never matched the pill) and a touch small. Now the pill is
+    # sized from the text's true bounding box and the text is
+    # drawn with anchor="mm" at the pill's exact center, at 66px.
+    cf = font(66, 800)
+    tb = d.textbbox((0, 0), clock, font=cf)
+    tw_ = tb[2] - tb[0]
+    th_ = tb[3] - tb[1]
+    # tucked tight into the corner (Boss, v46): 64 px off the
+    # right edge, 56 off the top — the caption obstacle rect
+    # below is updated to match.
+    box = [W - 64 - tw_ - 84, 56, W - 64, 56 + th_ + 48]
+    pill = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(pill)
+    pd.rounded_rectangle(box, radius=(box[3] - box[1]) // 2,
+                         fill=(255, 255, 255, 92),
+                         outline=(255, 255, 255, 185), width=3)
+    img.alpha_composite(pill)
+    d = ImageDraw.Draw(img)
+    d.text(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2),
+           clock, font=cf, fill=(8, 74, 104, 240),
+           anchor="mm")
+
+# ---------------------------------------------------------------- scene
+# Tuesday Dec 15 — the household's actual day.
+# imp: importance 0.85..1.30, stated here or inferred (annotated).
+# peak: the hour a cluster's part of the day centers on.
+
+BLUE = (46, 155, 230)
+LIME = (88, 185, 60)
+AMBER = (245, 154, 35)
+VIOLET = (139, 111, 216)
+ROSE = (232, 106, 146)
+TEAL = (31, 168, 160)
+
+CLUSTERS = {
+    "out":      dict(color=BLUE,   anchor=(790, 830),  peak=10.5,
+                     sigma=2.6, floor=0.85),
+    "home":     dict(color=VIOLET, anchor=(1920, 810), peak=14.5,
+                     sigma=2.8, floor=0.85),
+    # dinner stays a quiet moon until mid-afternoon, then grows —
+    # low floor, late narrow swell (Boss, v9 review)
+    "dinner":   dict(color=AMBER,  anchor=(3050, 840), peak=18.75,
+                     sigma=1.6, floor=0.62),
+    "together": dict(color=ROSE,   anchor=(760, 1700), peak=19.0,
+                     sigma=2.4, floor=0.85),
+    # Nick's own cluster (Boss, 2026-12-15: "i am part of the home
+    # too!") — appears only when Nick tasks are on the day; the
+    # bottom row is the household's people: together / nick /
+    # kelsie. Slate = his: steel, denim, tech.
+    "nick":     dict(color=(100, 128, 155), anchor=(1920, 1730),
+                     peak=21.0, sigma=2.4, floor=0.85),
+    "kelsie":   dict(color=TEAL,   anchor=(3080, 1700), peak=20.5,
+                     sigma=2.2, floor=0.85),
+}
+ROWS = [("out", "home", "dinner"), ("together", "nick", "kelsie")]
+
+def _it(label, cluster, imp=1.0, kind="normal", sub=None,
+        part_of=None, link=None, time=None):
+    return dict(label=label, sub=sub, cluster=cluster, imp=imp,
+                kind=kind, part_of=part_of, link=link, time=time)
+
+# The day as data — NO coordinates. Placement is computed by
+# _layout() (Boss, v28: droplets are dynamically placed and sized,
+# and they never quite touch).
+ITEMS = [
+    _it("Counseling", "out", link="Five Below"),
+    _it("Five Below", "out", imp=0.95),
+    _it("Pick up and unpack", "out"),
+    _it("Start paint on heart shelf", "home", imp=0.95),
+    _it("Cardboard cat piece for the table", "home", imp=0.90),
+    _it("Island curtains", "home", imp=0.90),
+    _it("Ramen", "dinner", imp=1.08, kind="hub",
+        sub="tonight · for two"),
+    _it("Tempura shrimp", "dinner", imp=0.90, kind="mini",
+        part_of="Ramen"),
+    _it("Cucumber salad", "dinner", imp=0.90, kind="mini",
+        part_of="Ramen"),
+    _it("Apple", "dinner", imp=0.85, kind="mini", part_of="Ramen"),
+    _it("Tacos tomorrow", "dinner", imp=0.85, kind="tomorrow"),
+    _it("Cut Nick's hair", "together", imp=0.95),
+    _it("Photograph listing items", "together", imp=1.08,
+        link="Nick lists items"),
+    _it("Nick lists items", "together", imp=1.08),
+    # Shower is Kelsie's (Boss, v28) — it was misclustered as
+    # together, which is why it wore together's rose.
+    _it("Shower", "kelsie", imp=0.85),
+    _it("Bra calculator measurements", "kelsie", imp=1.05,
+        sub="after dinner"),
+]
+
+# threads come from the items themselves: `link` fields, part_of,
+# and time inference (below). (Pre-v31 this was a hand list.)
+
+# done state for the day's arc: the two errands land mid-afternoon
+DONE_PM = {"Counseling", "Five Below"}
+
+# feed-adapter override (v57): when a real outline drives the
+# render, the adapter sets DONE_SET to the day's exact done
+# labels and the demo's time-based rule steps aside.
+DONE_SET = None
+
+# Critical = a red drop shadow. Inferred for the demo: Counseling is
+# a fixed-time appointment — miss the time, miss the thing. The
+# household can mark any bubble critical explicitly.
+CRIT = {"Counseling"}
+
+def draw_pools(img, placed):
+    """Soft cluster-color glow pools beneath a cluster's bubbles."""
+    by_cl = {}
+    for (label, _s, info, x, y, R, _d, _g, _sq) in placed:
+        by_cl.setdefault(id(info), (info, []))[1].append((x, y, R))
+    for info, pts in by_cl.values():
+        cxp = sum(p[0] for p in pts) / len(pts)
+        cyp = sum(p[1] for p in pts) / len(pts)
+        rad = max(math.hypot(p[0] - cxp, p[1] - cyp) + p[2] * 1.25
+                  for p in pts)
+        size = int(rad * 2)
+        spr = _glow_sprite(size, info["color"], 52, power=1.5)
+        img.alpha_composite(spr, (int(cxp - rad), int(cyp - rad)))
+
+GAP = 30        # droplets NEVER quite touch (Boss, v28)
+CAPTIONS = {}   # cluster -> (x, y, size); recomputed by _layout()
+
+def _base_radius(spec, density):
+    n = len(spec["label"])
+    if spec["kind"] == "mini":
+        r = 96 + 1.3 * n
+    elif spec["kind"] == "hub":
+        r = (168 + 2.3 * n) * 1.35
+    elif spec["kind"] == "tomorrow":
+        r = (168 + 2.3 * n) * 0.80
+    else:
+        r = 168 + 2.3 * n
+    return r * density
+
+def _reff(nd, ux, uy):
+    """A node's radius along a direction, treating the blob
+    as an ellipse (semi-axes R and R·squash). Tall droplets
+    (v49) reach further vertically than the old circular
+    separation assumed, so the no-touch rule measures this
+    instead of R alone."""
+    s = nd["squash"]
+    if abs(s - 1.0) < 1e-9:
+        return nd["R"]
+    den = math.sqrt((s * ux) ** 2 + uy ** 2)
+    if den < 1e-9:      # coincident nodes: direction undefined
+        return nd["R"] * s
+    return nd["R"] * s / den
+
+def _layout(hour, items):
+    """Dynamic placement (Boss, v28): items seed around their
+    cluster's zone anchor, then relax — pairwise separation
+    enforces the GAP so no two droplets ever quite touch, anchor
+    springs keep clusters coherent, dinner minis ring their hub.
+    Sizes come from the label, importance, the cluster's time
+    swell, and a density factor, so packed days shrink to stay
+    legible and sparse days spread into the freed water."""
+    import zlib
+    n = len(items)
+    density = 1.0 if n <= 11 else (11.0 / n) ** 0.35
+    scratch = ImageDraw.Draw(Image.new("RGBA", (W, H)))
+    done = DONE_SET if DONE_SET is not None else (
+        DONE_PM if hour >= 15.5 else set())
+    nodes = []
+    for spec in items:
+        info = CLUSTERS[spec["cluster"]]
+        R = _base_radius(spec, density) * spec["imp"] \
+            * time_scale(hour, info)
+        is_done = spec["label"] in done
+        is_ghost = spec["kind"] == "tomorrow"
+        if is_done:
+            R *= 0.80
+        if is_ghost:
+            R *= 0.92
+        # legibility floor: grow the bubble, never shrink the
+        # font below readability
+        sq = choose_squash(scratch, spec["label"], R,
+                           spec["sub"])
+        while fit_label(scratch, spec["label"], R, sq)[4] < 56 \
+                and R < 350:
+            R += 12
+            sq = choose_squash(scratch, spec["label"], R,
+                           spec["sub"])
+        # if even the tallest squash can't give the lowest
+        # glyph its 24 px (dense 3-liners measured -6 px at
+        # the cap), grow the droplet itself until it can
+        while R < 380 and _bottom_margin(
+                scratch, spec["label"], R, sq, spec["sub"]) < 24:
+            R += 12
+            sq = choose_squash(scratch, spec["label"], R,
+                               spec["sub"])
+        nodes.append(dict(spec=spec, info=info, R=R, done=is_done,
+                          ghost=is_ghost, squash=sq, x=0.0, y=0.0))
+    # the hub outranks its minis (v58, found by the feed
+    # adapter's first real menu): radii are label-driven, so
+    # a long-named side ("Pan-fried Bachan's canned salmon",
+    # R 263) outgrew its own hub ("Bibimbap", R 155) and the
+    # separation weights — which move the smaller node more —
+    # shoved the hub out of its own ring. A hub is sized from
+    # the family it carries: never smaller than 1.12x its
+    # largest mini, and it carries triple mass in the
+    # relaxation, so the ring settles around the meal.
+    for nd in nodes:
+        if nd["spec"]["kind"] == "hub":
+            fam = [m for m in nodes
+                   if m["spec"]["part_of"] == nd["spec"]["label"]]
+            if fam:
+                need = 1.12 * max(m["R"] for m in fam)
+                if nd["R"] < need:
+                    nd["R"] = need
+                    nd["squash"] = choose_squash(
+                        scratch, nd["spec"]["label"], nd["R"],
+                        nd["spec"]["sub"])
+        nd["mass"] = nd["R"] * (3.0 if nd["spec"]["kind"] == "hub"
+                                else 1.0)
+    # anchors: a present cluster leans toward an empty same-row
+    # slot, so the day spreads into freed space without losing
+    # its geography
+    present = {nd["spec"]["cluster"] for nd in nodes}
+    anchors = {}
+    for row in ROWS:
+        for key in row:
+            ax, ay = CLUSTERS[key]["anchor"]
+            for other in row:
+                if other != key and other not in present:
+                    ox, oy = CLUSTERS[other]["anchor"]
+                    ax += (ox - ax) * 0.38
+                    ay += (oy - ay) * 0.38
+            anchors[key] = (ax, ay)
+    by_cl = {}
+    for nd in nodes:
+        by_cl.setdefault(nd["spec"]["cluster"], []).append(nd)
+    for key, group in by_cl.items():
+        group.sort(key=lambda nd: (
+            nd["spec"]["kind"] != "hub",
+            zlib.crc32(nd["spec"]["label"].encode())))
+        ax, ay = anchors[key]
+        for k, nd in enumerate(group):
+            if nd["spec"]["part_of"]:
+                nd["x"], nd["y"] = ax, ay   # ringed below
+            elif k == 0:
+                nd["x"], nd["y"] = ax, ay
+            else:
+                ang = k * 2.39996           # golden angle
+                rad = 235 + 125 * k
+                nd["x"] = ax + rad * math.cos(ang)
+                nd["y"] = ay + rad * math.sin(ang) * 0.82
+    hubs = {nd["spec"]["label"]: nd for nd in nodes
+            if nd["spec"]["kind"] == "hub"}
+    minis = [nd for nd in nodes if nd["spec"]["part_of"]]
+    ring_ang, seen = {}, {}
+    for nd in minis:
+        h = nd["spec"]["part_of"]
+        idx = seen.get(h, 0)
+        seen[h] = idx + 1
+        # sides and below first — a mini above the hub crowds
+        # the caption and the clock (v28: Apple behind DINNER)
+        ring_ang[id(nd)] = [125, 55, 180, -125, 90, -55][idx % 6]
+
+    def ring_point(nd):
+        h = hubs[nd["spec"]["part_of"]]
+        a = math.radians(ring_ang[id(nd)])
+        rr = h["R"] + nd["R"] + GAP + 8
+        sibs = [m for m in minis
+                if m["spec"]["part_of"] == nd["spec"]["part_of"]]
+        if len(sibs) > 1:
+            # the ring must also fit the minis NEXT to each
+            # other: with tight angle pairs (~35 deg) the chord
+            # between neighbours is only ~0.6 of the radius, so
+            # a hub-hugging ring crowds them (v36 bloom exposed
+            # it: Meatballs/Tiramisu at 6 px)
+            angs = sorted(ring_ang[id(m)] for m in sibs)
+            deltas = [angs[i + 1] - angs[i]
+                      for i in range(len(angs) - 1)]
+            deltas.append(angs[0] + 360 - angs[-1])
+            dmin = math.radians(min(deltas))
+            maxR = max(m["R"] for m in sibs)
+            rr = max(rr, (2 * maxR + GAP)
+                     / (2 * math.sin(dmin / 2)))
+        return (h["x"] + rr * math.cos(a),
+                h["y"] + rr * math.sin(a) * h["squash"])
+
+    free = [nd for nd in nodes if not nd["spec"]["part_of"]]
+    alln = free + minis
+    # two phases: springs shape the layout first, then a
+    # separation-only phase lets the no-touch rule WIN — with the
+    # springs live throughout, the two forces equilibrate a few
+    # px short of the gap (measured: min gap 2–6 px, v28 first cut)
+    for phase in range(2):
+        spring = 0.035 if phase == 0 else 0.0
+        for _ in range(220):
+            for i in range(len(alln)):
+                a = alln[i]
+                for j in range(i + 1, len(alln)):
+                    b = alln[j]
+                    dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                    d = math.hypot(dx, dy) or 0.01
+                    need = _reff(a, dx / d, dy / d) \
+                        + _reff(b, dx / d, dy / d) + GAP
+                    if d < need:
+                        push = (need - d) * 0.5
+                        ux, uy = dx / d, dy / d
+                        wa = b["mass"] / (a["mass"] + b["mass"])
+                        wb = a["mass"] / (a["mass"] + b["mass"])
+                        a["x"] -= ux * push * 2 * wa
+                        a["y"] -= uy * push * 2 * wa
+                        b["x"] += ux * push * 2 * wb
+                        b["y"] += uy * push * 2 * wb
+            if spring:
+                for nd in free:
+                    ax, ay = anchors[nd["spec"]["cluster"]]
+                    nd["x"] += (ax - nd["x"]) * spring
+                    nd["y"] += (ay - nd["y"]) * spring
+            for nd in minis:
+                tx, ty = ring_point(nd)
+                nd["x"] += (tx - nd["x"]) * 0.30
+                nd["y"] += (ty - nd["y"]) * 0.30
+            for nd in alln:
+                R = nd["R"]
+                nd["x"] = min(max(nd["x"], R + 46), W - R - 46)
+                nd["y"] = min(max(nd["y"],
+                                  296 + R * nd["squash"] * 1.08),
+                              H - R * nd["squash"] - 36)
+    # BLOOM (Boss, v36): the relaxed layout can still huddle in
+    # the middle — the packed day measured 60% of the width with
+    # both edges empty. Stretch the whole constellation toward
+    # the usable canvas, re-separate, then inflate every radius
+    # uniformly as far as the no-touch gap allows. The day uses
+    # the full span of the screen, spacing stays comfortable,
+    # and the type stays BIG (Kelsie's rule).
+    def _separate(iters):
+        for _ in range(iters):
+            for i in range(len(alln)):
+                a = alln[i]
+                for j in range(i + 1, len(alln)):
+                    b = alln[j]
+                    dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                    d = math.hypot(dx, dy) or 0.01
+                    need = _reff(a, dx / d, dy / d) \
+                        + _reff(b, dx / d, dy / d) + GAP
+                    if d < need:
+                        push = (need - d) * 0.5
+                        ux, uy = dx / d, dy / d
+                        wa = b["mass"] / (a["mass"] + b["mass"])
+                        wb = a["mass"] / (a["mass"] + b["mass"])
+                        a["x"] -= ux * push * 2 * wa
+                        a["y"] -= uy * push * 2 * wa
+                        b["x"] += ux * push * 2 * wb
+                        b["y"] += uy * push * 2 * wb
+            for nd in minis:
+                tx, ty = ring_point(nd)
+                nd["x"] += (tx - nd["x"]) * 0.30
+                nd["y"] += (ty - nd["y"]) * 0.30
+            for nd in alln:
+                R = nd["R"]
+                nd["x"] = min(max(nd["x"], R + 46), W - R - 46)
+                nd["y"] = min(max(nd["y"],
+                                  296 + R * nd["squash"] * 1.08),
+                              H - R * nd["squash"] - 36)
+
+    UX0, UX1, UY0, UY1 = 60, W - 60, 300, H - 46
+    for _round in range(2):
+        x0 = min(nd["x"] - nd["R"] for nd in alln)
+        x1 = max(nd["x"] + nd["R"] for nd in alln)
+        y0 = min(nd["y"] - nd["R"] * nd["squash"] for nd in alln)
+        y1 = max(nd["y"] + nd["R"] * nd["squash"] for nd in alln)
+        sx = min((UX1 - UX0) / max(1.0, x1 - x0), 1.45)
+        sy = min((UY1 - UY0) / max(1.0, y1 - y0), 1.45)
+        if sx > 1.03 or sy > 1.03:
+            cxm, cym = (x0 + x1) / 2, (y0 + y1) / 2
+            for nd in alln:
+                nd["x"] = cxm + (nd["x"] - cxm) * sx
+                nd["y"] = cym + (nd["y"] - cym) * sy
+            _separate(160)
+        # inflate radii to the gap limit (a mini and its hub are
+        # exempt — the ring defines their distance, and the
+        # re-separation re-rings them at the new sizes)
+        k = 1.0
+        while k < 1.28:
+            nk = k + 0.04
+            ok = True
+            for i in range(len(alln)):
+                for j in range(i + 1, len(alln)):
+                    a, b = alln[i], alln[j]
+                    if a["spec"]["part_of"] == b["spec"]["label"] \
+                            or b["spec"]["part_of"] \
+                            == a["spec"]["label"]:
+                        continue
+                    d = math.hypot(b["x"] - a["x"],
+                                   b["y"] - a["y"])
+                    _ux = (b["x"] - a["x"]) / d if d else 1.0
+                    _uy = (b["y"] - a["y"]) / d if d else 0.0
+                    if d < (_reff(a, _ux, _uy)
+                            + _reff(b, _ux, _uy)) * nk + GAP:
+                        ok = False
+                        break
+                if not ok:
+                    break
+            if not ok:
+                break
+            k = nk
+        if k > 1.01:
+            for nd in alln:
+                nd["R"] *= k
+            _separate(220)
+        elif sx <= 1.03 and sy <= 1.03:
+            break
+    _separate(220)   # final convergence, whatever the rounds did
+
+    # final clearance pass (v49): the relax phases equilibrate
+    # a few px short when the day is dense and tall — minis
+    # get dragged back by their ring pull, and cascades end
+    # mid-shove (measured: a mini 5 px off a tall neighbour,
+    # two free nodes 12 px apart). Final word, applied to
+    # EVERY pair with the elliptical measure: push apart by
+    # the full deficit, weighted, until nothing is closer
+    # than GAP or the iteration budget runs out.
+    for _ in range(160):
+        moved = False
+        for i in range(len(alln)):
+            a = alln[i]
+            for j in range(i + 1, len(alln)):
+                b = alln[j]
+                dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                d = math.hypot(dx, dy) or 0.01
+                ux, uy = dx / d, dy / d
+                need = _reff(a, ux, uy) + _reff(b, ux, uy) + GAP
+                if d < need:
+                    push = (need - d) * 0.5
+                    wa = b["mass"] / (a["mass"] + b["mass"])
+                    wb = a["mass"] / (a["mass"] + b["mass"])
+                    a["x"] -= ux * push * 2 * wa
+                    a["y"] -= uy * push * 2 * wa
+                    b["x"] += ux * push * 2 * wb
+                    b["y"] += uy * push * 2 * wb
+                    moved = True
+        for nd in alln:
+            nd["x"] = min(max(nd["x"], nd["R"] + 46), W - nd["R"] - 46)
+            nd["y"] = min(max(nd["y"], 296 + nd["R"] * nd["squash"]),
+                          H - nd["R"] * nd["squash"] - 36)
+        if not moved:
+            break
+
+    # captions follow their cluster AND dodge every bubble, the
+    # title block, the clock AND the thread corridors (v28's
+    # first cut parked DINNER on top of Apple and HOME on Start
+    # paint; v37's nit was Bra's long thread spearing straight
+    # through the KELSIE pill — legible through the translucent
+    # glass, but messy. Threads are soft obstacles: a caption
+    # nudges off the line rather than the line rerouting.)
+    CAPTIONS.clear()
+    fnt43 = font(50, 800)
+    obstacles = [(nd["x"], nd["y"], nd["R"], nd["squash"])
+                 for nd in nodes]
+    # HARD zones (Boss, v50): a caption pill may NEVER cross
+    # under the day/date (top-left) or the clock (top-right)
+    # — not as a graze, not as a least-bad fallback. These
+    # are filters, not scores: candidates that intersect a
+    # zone (plus a 12 px moat) are rejected outright, and
+    # the pill shrinks until it fits somewhere legal.
+    HARD = [(30 - 12, 16 - 12, 1320 + 12, 278 + 12),
+            (3380 - 12, 36 - 12, 3816 + 12, 190 + 12)]
+
+    def crosses(cx, cy, hw, hh):
+        return any(not (cx + hw < x0 or cx - hw > x1
+                        or cy + hh < y0 or cy - hh > y1)
+                   for (x0, y0, x1, y1) in HARD)
+    _pos = {nd["spec"]["label"]: (nd["x"], nd["y"]) for nd in nodes}
+    thread_pts = [pt for a, b in _thread_pairs(items)
+                  if a in _pos and b in _pos
+                  for pt in _bezier(_pos[a], _pos[b])[::2]]
+
+    def clearance(cx, cy, hw, hh=70):
+        """Worst overlap margin for a caption pill at (cx, cy):
+        >= 0 is clean sky, negative is how deep it sits in the
+        worst obstacle. Thread points use signed distance to the
+        pill rect (negative inside, by penetration depth) minus
+        a 14px corridor, so a line through the pill's heart
+        scores far worse than one grazing its edge."""
+        worst = 1e9
+        for (ox, oy, oR, osq) in obstacles:
+            nx = min(max(ox, cx - hw), cx + hw)
+            ny = min(max(oy, cy - hh), cy + hh)
+            # tall droplets (v49) reach past their circle
+            # vertically — measure the obstacle's radius along
+            # the direction to the pill's nearest point, or a
+            # caption that "clears" the circle sits on glass
+            _dx, _dy = nx - ox, ny - oy
+            _dd = math.hypot(_dx, _dy)
+            if _dd > 1e-6:
+                oRe = _reff(dict(R=oR, squash=osq),
+                            _dx / _dd, _dy / _dd)
+            else:
+                oRe = oR * osq
+            worst = min(worst, _dd - (oRe + 14))
+        for (px, py) in thread_pts:
+            dx = abs(px - cx) - hw
+            dy = abs(py - cy) - hh
+            if dx > 0 or dy > 0:
+                sd = math.hypot(max(dx, 0.0), max(dy, 0.0))
+            else:
+                sd = max(dx, dy)   # inside: -penetration depth
+            worst = min(worst, sd - 14)
+            if worst < -90:
+                break
+        return worst
+
+    placed_pills = []   # v50: pills already placed are hard
+    # obstacles for the next ones — independent per-cluster
+    # searches parked OUT & ABOUT and HOME on top of each
+    # other the moment the hard zones pushed OUT rightward
+    for key, group in by_cl.items():
+        disp = "out & about" if key == "out" else key
+        cxp = sum(nd["x"] for nd in group) / len(group)
+        top = min(nd["y"] - nd["R"] * nd["squash"] for nd in group)
+        grid = [(dx, dy)
+                for dy in (0, -85, -170, -255, 95, 190, -340, 285,
+                           380, -425, -42, 42, -128, 140, -510, 475)
+                for dx in (0, -110, 110, -220, 220, -330, 330,
+                           -440, 440, -550, 550, -660, 660,
+                           -880, 880)]
+        grid.sort(key=lambda p: p[0] ** 2 + p[1] ** 2)
+        # placement history in one breath: nearest clean
+        # candidate within 700 px of home wins (a farther
+        # clean spot is a divorce, not a dodge); otherwise
+        # the least-bad near spot, scored clearance minus a
+        # 0.30/px distance tax; cy clamped to the canvas.
+        # v50 (Boss): the title and clock zones are HARD —
+        # a candidate that crosses one is rejected at every
+        # size, never scored — and the pill itself shrinks
+        # (50 -> 44 -> 38 -> 32) until it fits somewhere
+        # legal: the largest size with a clean spot wins;
+        # if no size is clean, the least-bad legal spot
+        # across sizes, with a small tax per shrink step.
+        spot = None
+        best = (-1e9, None)
+        for size in (50, 44, 38, 32):
+            k = size / 50
+            tw = scratch.textlength("  ".join(disp.upper()),
+                                    font=font(size, 800))
+            hw = tw / 2 + 40 * k
+            hh = 70 * k
+            base = (min(max(cxp, hw + 30), W - hw - 30), top - 100)
+            for dx, dy in grid:
+                cx = min(max(base[0] + dx, hw + 30), W - hw - 30)
+                cy = min(max(base[1] + dy, hh + 16), H - hh - 16)
+                if crosses(cx, cy, hw, hh):
+                    continue
+                if any(not (cx + hw + 6 < px0 or cx - hw - 6 > px1
+                            or cy + hh + 6 < py0 or cy - hh - 6 > py1)
+                       for (px0, py0, px1, py1) in placed_pills):
+                    continue
+                cl = clearance(cx, cy, hw, hh)
+                dist = math.hypot(dx, dy)
+                if cl >= 0 and dist <= 700:
+                    spot = (cx, cy, size)
+                    break
+                score = cl - 0.30 * dist - (50 - size) * 2
+                if score > best[0]:
+                    best = (score, (cx, cy, size))
+            if spot:
+                break
+        CAPTIONS[key] = spot or best[1]
+        _fx, _fy, _fs = CAPTIONS[key]
+        _fk = _fs / 50
+        _ftw = scratch.textlength("  ".join(disp.upper()),
+                                  font=font(_fs, 800))
+        _fhw = _ftw / 2 + 40 * _fk
+        placed_pills.append((_fx - _fhw, _fy - 70 * _fk,
+                             _fx + _fhw, _fy + 70 * _fk))
+    return [(nd["spec"]["label"], nd["spec"]["sub"], nd["info"],
+             nd["x"], nd["y"], nd["R"], nd["done"], nd["ghost"],
+             nd["squash"]) for nd in nodes]
+
+def _place(hour, items=None):
+    return _layout(hour, ITEMS if items is None else items)
+
+def _resolve_anchor(phrase, items, exclude=None):
+    """'dinner' -> the dinner hub; otherwise a label match."""
+    phrase = phrase.strip().lower()
+    for s in items:
+        if s is not exclude and phrase in s["label"].lower():
+            return s["label"]
+    if phrase in CLUSTERS:
+        for s in items:
+            if s["cluster"] == phrase and s["kind"] == "hub":
+                return s["label"]
+        for s in items:
+            if s["cluster"] == phrase:
+                return s["label"]
+    return None
+
+def infer_threads(items):
+    """Threads the DATA implies (Boss, v31: the lines coordinate
+    time too) —
+    · relative phrases: a sub like 'after dinner' threads the
+      anchor droplet to this one ('before X' runs the other way);
+    · the day's spine: items carrying explicit times thread to
+      the next timed item, in time order, across clusters."""
+    import re
+    pairs = []
+    for s in items:
+        sub = (s.get("sub") or "").strip().lower()
+        m = re.match(r"(after|before)\s+(.+)", sub)
+        if m:
+            anchor = _resolve_anchor(m.group(2), items, exclude=s)
+            if anchor:
+                pairs.append((anchor, s["label"])
+                             if m.group(1) == "after"
+                             else (s["label"], anchor))
+    timed = sorted((s for s in items if s.get("time") is not None),
+                   key=lambda s: s["time"])
+    for a, b in zip(timed, timed[1:]):
+        # the spine flows within a stretch of the day; a long
+        # silent gap (lunch to dinner) breaks the chain rather
+        # than stringing one line across the whole board
+        if b["time"] - a["time"] <= 3.0:
+            pairs.append((a["label"], b["label"]))
+    return pairs
+
+def _thread_pairs(items):
+    """(from, to) label pairs. Direction is meaning: beads travel
+    from the droplet that declares the relationship toward the
+    one it names — a dish flows into its hub, an errand flows
+    into the next stop (Boss, v30: the threads are a system).
+    Declared links first, then part_of, then time-inferred;
+    duplicates collapse."""
+    pairs = [(s["label"], s["link"]) for s in items
+             if s.get("link")]
+    pairs += [(s["label"], s["part_of"]) for s in items
+              if s["part_of"]]
+    pairs += infer_threads(items)
+    seen, out = set(), []
+    for p in pairs:
+        if p not in seen and p[0] != p[1]:
+            seen.add(p)
+            out.append(p)
+    return out
+
+def _threads(placed, items):
+    pos = {p[0]: (p[3], p[4]) for p in placed}
+    return [(pos[a], pos[b]) for a, b in _thread_pairs(items)
+            if a in pos and b in pos]
+
+def _thread_paths(placed, items):
+    pos = {p[0]: (p[3], p[4]) for p in placed}
+    return [dict(frm=a, to=b, pts=_bezier(pos[a], pos[b]))
+            for a, b in _thread_pairs(items)
+            if a in pos and b in pos]
+
+def export_threads(placed, items, path):
+    """The boardd -> bubbled handoff (Boss's design): every 30 s
+    render writes the thread polylines to a JSON the overlay
+    animates from, so bubbled never needs to know the layout —
+    it just walks beads along the lines it is handed."""
+    import json
+    data = dict(threads=[
+        dict(frm=p["frm"], to=p["to"],
+             pts=[[round(x), round(y)] for x, y in p["pts"][::2]])
+        for p in _thread_paths(placed, items)])
+    with open(path, "w") as f:
+        json.dump(data, f)
+    return path
+
+def thread_beads_layer(paths, t, travel=7.0):
+    """Animated beads riding the thread curves toward the parent
+    droplet: three per thread, evenly phased; each swells as it
+    travels and shrinks/fades as the parent absorbs it. Drawn on
+    its own transparency — in production this is bubbled's second
+    job, alongside the underlay discs."""
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for p in paths:
+        pts = p["pts"]
+        n = len(pts) - 1
+        for k in range(3):
+            frac = (t / travel + k / 3.0) % 1.0
+            x, y = pts[min(n, int(frac * n))]
+            if frac < 0.10:
+                a, br = frac / 0.10, 7 + 30 * frac
+            elif frac > 0.86:
+                q = (frac - 0.86) / 0.14
+                a, br = 1 - q, 13 * (1 - q) + 4
+            else:
+                a, br = 1.0, 10 + 3 * math.sin(frac * math.pi)
+            if BLOB_SPOTS and _inside_blob(x, y, BLOB_SPOTS):
+                # inside a droplet the bead goes soft again
+                d.ellipse([x - br, y - br, x + br, y + br],
+                          fill=(255, 255, 255, int(46 * a)),
+                          outline=(255, 255, 255, int(150 * a)),
+                          width=3)
+            else:
+                d.ellipse([x - br - 3, y - br - 3, x + br + 3,
+                           y + br + 3],
+                          fill=(16, 60, 84, int(80 * a)))
+                d.ellipse([x - br, y - br, x + br, y + br],
+                          fill=(255, 255, 255, int(64 * a)),
+                          outline=(255, 255, 255, int(185 * a)),
+                          width=3)
+    return layer
+
+def _set_inks(hour):
+    global INK_NOW, DONE_NOW, SUB_NOW, HALO_NOW
+    dk = darkness(hour)
+    INK_NOW = lerp((7, 44, 63), (4, 26, 40), dk)
+    DONE_NOW = lerp((88, 118, 132), (62, 90, 104), dk)
+    SUB_NOW = lerp((10, 70, 96), (6, 44, 66), dk)
+    HALO_NOW = int(80 + 55 * dk)
+
+def _snow_caps(img, placed):
+    """Little snow caps (Boss's over-the-top detail): a soft
+    mound of snow settled on each droplet's top arc, its lower
+    edge sagging in seed-determined lumps. Static per render —
+    snow accumulates; it belongs on the baked foreground."""
+    import zlib
+    caps = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(caps)
+    for (label, sub, _i, x, y, R, _d, ghost, sq) in placed:
+        # label-aware ceiling (v44): the stock edge sits at
+        # ~y-0.64R, but a tall three-line label's first line
+        # starts at ~y-0.69R — the cap nibbled it (measured
+        # +9..+12px overlap on three Tuesday droplets). The
+        # edge now lifts to clear the first line's actual
+        # glyph box, only over that line's width, blending
+        # back to the stock sag at the sides where no text is.
+        fnt, lines, block_h, lh, _fs = fit_label(cd, label, R, sq)
+        text_top = y - (R * 0.09 if sub else 0) - block_h / 2
+        # per-line ceilings (v47; domed in v48): EVERY line
+        # of the label is a constraint, not just the first —
+        # a wide second line ("calculator" under "Bra") has
+        # its own top, and a snow tongue at the side can
+        # reach it. v47's ceiling was a flat RECTANGLE and
+        # the clamp forced the snow edge onto it — a hard
+        # box around the text (Boss: "looks terrible, not
+        # natural"). v48's ceiling is a DOME: highest over
+        # the line's center, curving away at its ends and
+        # relaxing on a slope beyond, so protected snow
+        # follows a mound, not a shelf.
+        margin = max(16.0, R * 0.065)
+        line_half = [cd.textlength(ln, font=fnt) / 2 + R * 0.03
+                     for ln in lines]
+        max_half = max(line_half) if line_half else 0.0
+
+        def ceil_at(dx):
+            c = None
+            for i, hw_i in enumerate(line_half):
+                zw = hw_i + R * 0.06
+                if abs(dx) <= zw + R * 0.30:
+                    t = min(1.0, abs(dx) / zw)
+                    dome = R * 0.10 * (1 - t * t)
+                    cand = text_top + i * lh - margin - dome
+                    if abs(dx) > zw:
+                        cand += (abs(dx) - zw) * 0.55
+                    c = cand if c is None else min(c, cand)
+            return c
+        seed = zlib.crc32(label.encode()) % 10000
+        pts = blob_points(x, y, R, seed, sq)
+        n = len(pts) - 1
+        arc = [pts[i] for i in range(n + 1)
+               if 1.05 * math.pi <= 2 * math.pi * i / n
+               <= 1.95 * math.pi]
+        if len(arc) < 4:
+            continue
+        rngc = random.Random(seed + 7)
+        # fluffier, more organic snow (Boss, v47): the cap
+        # wraps further around the shoulders, its lower edge
+        # droops at the sides as if spilling over, seed-placed
+        # tongues sag down between the lumps, and the whole
+        # mound sits slightly proud of the glass instead of
+        # tracing it exactly.
+        lumps = [rngc.uniform(0.65, 1.35) for _ in range(7)]
+
+        def lump_at(f):
+            pos = f * 6
+            i = min(5, int(pos))
+            u = pos - i
+            u = u * u * (3 - 2 * u)
+            return lumps[i] * (1 - u) + lumps[i + 1] * u
+
+        tongues = [(rngc.uniform(0.14, 0.86), rngc.uniform(0.05, 0.10),
+                    rngc.uniform(0.05, 0.11)) for _ in range(3)]
+        # puff the arc itself outward, lump-varied, so the
+        # mound's top is snow-shaped, not glass-shaped
+        arc_out = []
+        for (ax, ay) in arc:
+            dx, dy = ax - x, ay - y
+            dl = math.hypot(dx, dy) or 1.0
+            puff = R * 0.028 * lump_at(0.5 + dx / (2.4 * R))
+            arc_out.append((ax + dx / dl * puff, ay + dy / dl * puff))
+        edge = []
+        for k in range(33):
+            f = k / 32
+            ex = arc[-1][0] + (arc[0][0] - arc[-1][0]) * f
+            # the cap's lower edge bows UP toward the crown —
+            # snow depth at center is ~0.3R, so the first line
+            # of the label stays clear of it
+            rise = math.sin(f * math.pi) * R * 0.34
+            lump = lump_at(f) - 1.0
+            ey = (arc[-1][1] + (arc[0][1] - arc[-1][1]) * f) \
+                - rise * (1 + lump * 0.38)
+            # tongues: soft gaussian sags where snow is
+            # sliding down in little runs
+            for (tf, tw_, td) in tongues:
+                ey += R * td * math.exp(-((f - tf) / tw_) ** 2)
+            # side spill: near the ends the edge droops down
+            # the flank and pushes a touch outward, snow
+            # slumping over the shoulder
+            endf = min(f, 1 - f)
+            if endf < 0.16:
+                droop = (0.16 - endf) / 0.16
+                ey += R * 0.13 * droop * droop
+                ex += (1 if f > 0.5 else -1) * R * 0.035 * droop
+            edge.append((ex, ey))
+        # enforce the ceilings on the ORGANIC edge (v48):
+        # lift each intruding point fully onto the DOMED
+        # ceiling, smooth the whole edge (two moving-average
+        # passes, so lifts melt into the lumps instead of
+        # cornering), then clamp once more to the dome as
+        # the hard guarantee. The clamped shape is a smooth
+        # mound because the ceiling itself is one.
+        edge = [(ex, min(ey, ceil_at(ex - x))
+                 if ceil_at(ex - x) is not None else ey)
+                for (ex, ey) in edge]
+        for _ in range(2):
+            ys = [p[1] for p in edge]
+            sm = [sum(ys[max(0, i - 2):i + 3])
+                  / len(ys[max(0, i - 2):i + 3])
+                  for i in range(len(ys))]
+            edge = [(p[0], sm[i]) for i, p in enumerate(edge)]
+        edge = [(ex, min(ey, ceil_at(ex - x))
+                 if ceil_at(ex - x) is not None else ey)
+                for (ex, ey) in edge]
+        # surface clamp, the actual fin fix (v48): the
+        # ceiling's relaxed slope extends wider than the
+        # text, out where the blob's shoulder falls BELOW
+        # the ceiling — clamping the edge up to the ceiling
+        # there pokes it through the glass top and the cap
+        # polygon self-intersects into fins. The edge may
+        # never sit above the droplet's own surface: where
+        # ceiling and surface fight, the surface wins (the
+        # text doesn't reach that far out anyway).
+        arc_sorted = sorted(arc_out)
+
+        def arc_y(ex):
+            if ex <= arc_sorted[0][0]:
+                return arc_sorted[0][1]
+            if ex >= arc_sorted[-1][0]:
+                return arc_sorted[-1][1]
+            for i in range(len(arc_sorted) - 1):
+                (x0, y0), (x1, y1) = arc_sorted[i], arc_sorted[i + 1]
+                if x0 <= ex <= x1 and x1 > x0:
+                    return y0 + (y1 - y0) * (ex - x0) / (x1 - x0)
+            return arc_sorted[-1][1]
+
+        edge = [(ex, max(ey, arc_y(ex) + 2)) for (ex, ey) in edge]
+        a = 100 if ghost else 185
+        cd.polygon(arc_out + edge, fill=(243, 248, 255, a))
+        cd.line(edge, fill=(168, 188, 214, a // 2), width=5)
+        # clinging puffs: little snowballs stuck along the
+        # lower edge, seed-placed
+        for _ in range(4):
+            # puffs stay off the cap's ends (v48): near the
+            # shoulders the spilled edge leaves the silhouette,
+            # and a puff centered there floats half outside
+            # the glass — reads as a white paper tab sticking
+            # out of the bubble ("Photograph")
+            f = rngc.uniform(0.18, 0.82)
+            ex = arc[-1][0] + (arc[0][0] - arc[-1][0]) * f
+            ey = min(edge, key=lambda p: abs(p[0] - ex))[1]
+            pr = R * rngc.uniform(0.045, 0.085)
+            # a puff hangs 0.8·pr BELOW the edge — inside the
+            # text zone that can nibble a glyph on its own
+            # ("Photograph"'s h), so skip puffs whose bottom
+            # would cross the local ceiling
+            c = ceil_at(ex - x)
+            if c is not None and ey + pr * 0.8 > c:
+                continue
+            cd.ellipse([ex - pr, ey - pr * 0.8, ex + pr,
+                        ey + pr * 0.8], fill=(243, 248, 255, a))
+    img.alpha_composite(caps.filter(ImageFilter.GaussianBlur(2.6)))
+
+DRIP_SPOTS = []
+BLOB_SPOTS = []
+
+def drips_layer(t):
+    """Rain on the glass (Boss's over-the-top detail): a bead
+    gathers at a droplet's bottom rim, swells, then runs off
+    and falls away. Animated middle layer — the spots arrive
+    via the same render handoff as the thread paths."""
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    import zlib
+    for (x, y, R, sq, label) in DRIP_SPOTS:
+        h = zlib.crc32(label.encode())
+        period = 6.0 + (h % 500) / 100.0
+        ph = (t + (h % 997) / 100.0) % period
+        if ph > 1.7:
+            continue
+        base_y = y + R * sq * 0.99
+        bx = x + ((h >> 3) % 41 - 20) / 20.0 * R * 0.18
+        if ph < 0.55:                    # gathering at the rim
+            r = 5 + 13 * (ph / 0.55)
+            yy, a, stretch = base_y + r * 0.4, 0.9, 1.0
+        else:                            # the run-off
+            q = (ph - 0.55) / 1.15
+            r = 17 - 5 * q
+            yy = base_y + 10 + q * q * 250
+            a = 0.95 * (1 - q * 0.7)
+            stretch = 1.0 + q * 0.9
+        d.ellipse([bx - r, yy - r * stretch, bx + r,
+                   yy + r * stretch],
+                  fill=(205, 226, 246, int(120 * a)),
+                  outline=(238, 246, 255, int(225 * a)), width=4)
+    return layer
+
+def render_stack(hour, variant="pools", items=None,
+                 weather="clear"):
+    """Boss's layered design (v24): a (background, foreground) pair.
+    Background = sky / sun / pools only, a static image. Foreground
+    = threads, shadows, flat-alpha glass droplets, captions, title
+    — a transparency layer, also static. In production the live
+    underlay animates BETWEEN them (a snowd-class daemon), so
+    background bubbles drift behind the droplets and show through
+    their static transparency. No per-frame glass cost at all."""
+    _set_inks(hour)
+    specs = ITEMS if items is None else items
+    placed = _place(hour, specs)
+    global THREAD_PATHS, WX_NOW, DRIP_SPOTS, BLOB_SPOTS
+    THREAD_PATHS = _thread_paths(placed, specs)
+    WX_NOW = weather
+    DRIP_SPOTS = [(p[3], p[4], p[5], p[8], p[0]) for p in placed
+                  if p[5] > 140 and not p[7]]
+    BLOB_SPOTS = [(p[3], p[4], p[5], p[8]) for p in placed]
+    bg = background(hour, variant, with_underlay=False,
+                    weather=weather)
+    if variant == "pools":
+        draw_pools(bg, placed)
+    fg = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    # static thread LINES only — the beads are animated by the
+    # overlay from the exported paths, never baked in
+    import zlib as _zl
+    blobs = [(p[3], p[4], p[5],
+              _zl.crc32(p[0].encode()) % 10000, p[8])
+             for p in placed]
+    for p1, p2 in _threads(placed, specs):
+        draw_connection(fg, p1, p2, beads=False, blobs=blobs)
+    # shadows: plain translucent darkening — NO punch-out here.
+    # This layer composites over the live underlay, so a shadow
+    # correctly falls on whatever is beneath, bubbles included.
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh)
+    for (label, _s, _i, x, y, R, is_done, _g, _sq) in placed:
+        if is_done:
+            scol = (28, 158, 78, 150)
+        elif label in CRIT:
+            scol = (224, 44, 44, 150)
+        else:
+            scol = (22, 38, 34, 84)
+        sd.ellipse([x - R * 0.74, y + R * 0.80, x + R * 0.74,
+                    y + R * 1.08], fill=scol)
+    fg.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)))
+    import zlib
+    for (label, sub, info, x, y, R, is_done, is_ghost,
+         squash) in placed:
+        seed = zlib.crc32(label.encode()) % 10000
+        glass_bubble(fg, x, y, R, info["color"], seed,
+                     done=is_done, ghost=is_ghost, squash=squash,
+                     flat=True)
+        bubble_text(fg, x, y, R, label, sub=sub,
+                    done=is_done, ghost=is_ghost, squash=squash)
+    if weather == "snow":
+        _snow_caps(fg, placed)
+    for name, (cx, cy, csz) in CAPTIONS.items():
+        caption(fg, cx, cy, name if name != "out" else "out & about",
+                size=csz)
+    title_block(fg, DAY_TITLE, DAY_SUB,
+                fmt_time(hour))
+    return bg, fg
+
+THREAD_PATHS = []
+WX_NOW = "clear"
+
+def stack_frame(hour, t, variant="pools", stack=None):
+    bg, fg = stack or render_stack(hour, variant)
+    frame = bg.copy()
+    frame.alpha_composite(underlay_layer(hour, t))
+    if WX_NOW != "clear":
+        frame.alpha_composite(weather_layer(hour, t, WX_NOW))
+    if THREAD_PATHS:
+        # the animated middle: underlay discs AND thread beads —
+        # both are bubbled's job in production
+        frame.alpha_composite(thread_beads_layer(THREAD_PATHS, t))
+    if WX_NOW == "rain" and DRIP_SPOTS:
+        frame.alpha_composite(drips_layer(t))
+    frame.alpha_composite(fg)
+    return frame
+
+def time_scale(hour, info):
+    return info["floor"] + (1.15 - info["floor"]) * math.exp(
+        -((hour - info["peak"]) ** 2) / (2 * info["sigma"] ** 2))
+
+def render(hour, variant="pools", t=0.0, weather="clear"):
+    global INK_NOW, DONE_NOW, SUB_NOW, HALO_NOW
+    dk = darkness(hour)
+    # dark font at every hour (Kelsie); night = deeper ink + halo
+    INK_NOW = lerp((7, 44, 63), (4, 26, 40), dk)
+    DONE_NOW = lerp((88, 118, 132), (62, 90, 104), dk)
+    SUB_NOW = lerp((10, 70, 96), (6, 44, 66), dk)
+    HALO_NOW = int(80 + 55 * dk)
+    img = background(hour, variant, t, weather=weather)
+    placed = _place(hour)
+    import zlib as _zl2
+    blobs = [(p[3], p[4], p[5],
+              _zl2.crc32(p[0].encode()) % 10000, p[8])
+             for p in placed]
+    for p1, p2 in _threads(placed, ITEMS):
+        draw_connection(img, p1, p2, blobs=blobs)
+    if variant == "pools":
+        draw_pools(img, placed)
+    if weather != "clear":
+        img.alpha_composite(weather_layer(hour, t, weather))
+    # all drop shadows as one canvas-wide pass — a shadow drawn
+    # inside a bubble's tile clips at the tile edge. Shadow COLOR is
+    # a status channel (Boss): green = complete, red = critical,
+    # dark = pending.
+    # The shadow layer is PUNCHED OUT under every bubble's footprint:
+    # a bubble's backdrop crop is taken from the live canvas, shadow
+    # included, so an unpunched shadow shows THROUGH the glass as a
+    # dark band hugging the bubble's bottom — the "harsh line" that
+    # survived the v12/v13 rim removals (it was never a stroke).
+    import zlib as _zl
+    from PIL import ImageChops
+    foot = Image.new("L", (W, H), 0)
+    fd = ImageDraw.Draw(foot)
+    for (label, _s, _i, x, y, R, _d, _g, squash) in placed:
+        fd.polygon(blob_points(x, y, R,
+                               _zl.crc32(label.encode()) % 10000,
+                               squash), fill=255)
+    foot = foot.filter(ImageFilter.GaussianBlur(4))
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh)
+    for (label, _s, _i, x, y, R, is_done, _g, _sq) in placed:
+        if is_done:
+            scol = (28, 158, 78, 150)
+        elif label in CRIT:
+            scol = (224, 44, 44, 150)
+        else:
+            scol = (22, 38, 34, 84)
+        sd.ellipse([x - R * 0.74, y + R * 0.80, x + R * 0.74,
+                    y + R * 1.08], fill=scol)
+    sh = sh.filter(ImageFilter.GaussianBlur(18))
+    sha = ImageChops.multiply(sh.split()[3],
+                              ImageChops.invert(foot))
+    sh.putalpha(sha)
+    img.alpha_composite(sh)
+    import zlib
+    for (label, sub, info, x, y, R, is_done, is_ghost, squash) in placed:
+        seed = zlib.crc32(label.encode()) % 10000
+        glass_bubble(img, x, y, R, info["color"], seed,
+                     done=is_done, ghost=is_ghost, squash=squash)
+        bubble_text(img, x, y, R, label, sub=sub,
+                    done=is_done, ghost=is_ghost, squash=squash)
+    if weather == "snow":
+        _snow_caps(img, placed)
+    for name, (cx, cy, csz) in CAPTIONS.items():
+        caption(img, cx, cy, name if name != "out" else "out & about",
+                size=csz)
+    title_block(img, DAY_TITLE, DAY_SUB,
+                fmt_time(hour))
+    return img
+
+if __name__ == "__main__":
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    pv = os.path.join(here, "previews")
+    if len(sys.argv) > 1 and sys.argv[1] == "wx":
+        # weather designs (Boss): the same Tuesday afternoon
+        # under three skies, plus a rain clip — weather rides
+        # the animated middle layer, behind the glass.
+        SS = 1
+        for wxn in ("overcast", "rain", "snow"):
+            stack = render_stack(14.5, weather=wxn)
+            stack_frame(14.5, 3.0, stack=stack).convert("RGB") \
+                .save(os.path.join(
+                    pv, f"droplets_v33_wx_{wxn}_20261216.png"))
+            print("wx still", wxn, flush=True)
+        stack = render_stack(14.5, weather="rain")
+        fdir = "/tmp/droplets_wxrain"
+        os.makedirs(fdir, exist_ok=True)
+        for i in range(100):
+            stack_frame(14.5, i / 10.0, stack=stack) \
+                .convert("RGB").resize((1280, 720), Image.LANCZOS) \
+                .save(os.path.join(fdir, f"f{i:03d}.png"))
+        print("frames done")
+    elif len(sys.argv) > 1 and sys.argv[1] == "threadclip":
+        # the full stack in motion at 6:30 PM: static bg + fg,
+        # bubbled's two jobs animated between them — underlay
+        # discs and thread beads. The beads are drawn from the
+        # EXPORTED threads.json, loaded fresh each frame, exactly
+        # as the overlay will consume it.
+        import json
+        SS = 1
+        stack = render_stack(18.5)
+        placed = _place(18.5)
+        export_threads(placed, ITEMS, "/tmp/threads.json")
+        stack_frame(18.5, 9.0, stack=stack).convert("RGB").save(
+            os.path.join(pv, "droplets_v31_stack_still_20261215.png"))
+        fdir = "/tmp/droplets_threads"
+        os.makedirs(fdir, exist_ok=True)
+        for i in range(120):
+            t = i / 10.0
+            with open("/tmp/threads.json") as f:
+                paths = [dict(frm=p["frm"], to=p["to"],
+                              pts=[tuple(q) for q in p["pts"]])
+                         for p in json.load(f)["threads"]]
+            fr = stack[0].copy()
+            fr.alpha_composite(underlay_layer(18.5, t))
+            fr.alpha_composite(thread_beads_layer(paths, t))
+            fr.alpha_composite(stack[1])
+            fr.convert("RGB").resize((1280, 720),
+                                     Image.LANCZOS).save(
+                os.path.join(fdir, f"f{i:03d}.png"))
+            if i % 30 == 0:
+                print("thread frame", i, flush=True)
+        print("frames done")
+    elif len(sys.argv) > 1 and sys.argv[1] == "daystack":
+        # the full day on the layered stack: 48 frames, 30-min
+        # steps; each frame gets its own stack (sky, sizes, done
+        # states all move with the hour) + a drifting underlay.
+        SS = 1
+        fdir = "/tmp/droplets_daystack"
+        os.makedirs(fdir, exist_ok=True)
+        for i in range(48):
+            h = i * 0.5
+            stack = render_stack(h)
+            fr = stack_frame(h, i * 8.0, stack=stack) \
+                .convert("RGB").resize((1280, 720), Image.LANCZOS)
+            fr.save(os.path.join(fdir, f"f{i:03d}.png"))
+            if i % 12 == 0:
+                print("day frame", fmt_time(h), flush=True)
+        print("frames done")
+    elif len(sys.argv) > 1 and sys.argv[1] == "clipstack":
+        # Boss's layered stack, animated: static bg + static fg,
+        # only the underlay moves. FG is rendered ONCE — the
+        # per-frame cost is one underlay draw + two composites,
+        # which is exactly the production performance story.
+        SS = 1
+        stack = render_stack(18.5)
+        stack[0].convert("RGB").save(
+            os.path.join(pv, "droplets_v31_layer_bg_20261215.png"))
+        stack[1].save(
+            os.path.join(pv, "droplets_v31_layer_fg_20261215.png"))
+        stack_frame(18.5, 9.0, stack=stack).convert("RGB").save(
+            os.path.join(pv, "droplets_v31_stack_still_20261215.png"))
+        fdir = "/tmp/droplets_stack"
+        os.makedirs(fdir, exist_ok=True)
+        for i in range(120):
+            fr = stack_frame(18.5, i / 10.0, stack=stack) \
+                .convert("RGB").resize((1280, 720), Image.LANCZOS)
+            fr.save(os.path.join(fdir, f"f{i:03d}.png"))
+            if i % 30 == 0:
+                print("stack frame", i, flush=True)
+        print("frames done")
+    elif len(sys.argv) > 1 and sys.argv[1] == "clip":
+        # animated proof: the underlay drifting under the glass at
+        # 6:30 PM. SS=1 for speed; output 1280x720 mp4 via ffmpeg.
+        SS = 1
+        fdir = "/tmp/droplets_clip"
+        os.makedirs(fdir, exist_ok=True)
+        for i in range(120):
+            fr = render(18.5, t=i / 10.0).convert("RGB") \
+                .resize((1280, 720), Image.LANCZOS)
+            fr.save(os.path.join(fdir, f"f{i:03d}.png"))
+            if i % 20 == 0:
+                print("clip frame", i, flush=True)
+        print("frames done")
+    elif len(sys.argv) > 1 and sys.argv[1] == "dayloop":
+        frames = []
+        for i in range(48):
+            h = i * 0.5
+            fr = render(h).convert("RGB").resize((1152, 648),
+                                                 Image.LANCZOS)
+            frames.append(fr)
+            print("frame", fmt_time(h), flush=True)
+        out = os.path.join(pv, "droplets_dayloop_20261215.gif")
+        frames[0].save(out, save_all=True, append_images=frames[1:],
+                       duration=110, loop=0)
+        print("wrote", out)
+    else:
+        for hour, tag in [(12.0, "noon"), (16.67, "sunset")]:
+            out = os.path.join(
+                pv, f"droplets_v22_pools_{tag}_20261215.png")
+            render(hour).convert("RGB").save(out)
+            print("wrote", out)
