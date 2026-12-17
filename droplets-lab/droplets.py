@@ -310,9 +310,14 @@ def sky_stops(hour):
                 break
     cols = list(cols)
     # descending sun warms the horizon band (sunset is not dawn run
-    # backwards)
+    # backwards) — a TWILIGHT effect only (v74 follow-up, Boss):
+    # the fade factor now dies as the sun sinks from -2 to -7 deg.
+    # Ungated, it burned at full strength all night and left a
+    # warm mauve band on the horizon at 2 AM.
     if hour > H_NOON and alt < 7:
         w = 0.30 * (1 - max(0.0, alt) / 7.0)
+        if alt < -2.0:
+            w *= max(0.0, (alt + 7.0) / 5.0)
         cols[2] = lerp(cols[2], (255, 166, 92), w)
         cols[3] = lerp(cols[3], (240, 170, 110), w)
     return [(0.00, cols[0]), (0.34, cols[1]), (0.60, cols[2]),
