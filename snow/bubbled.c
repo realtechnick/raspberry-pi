@@ -313,13 +313,13 @@ static void disc_sprites_init(void) {
         cairo_pattern_t *g = cairo_pattern_create_radial(
             cx, cy, 0, cx, cy, BEAD_R);
         cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.94,
-                                          0.43, 1.0);
-        cairo_pattern_add_color_stop_rgba(g, 0.40, 1.0, 0.88,
-                                          0.28, 0.95);
-        cairo_pattern_add_color_stop_rgba(g, 0.72, 1.0, 0.78,
-                                          0.12, 0.75);
-        cairo_pattern_add_color_stop_rgba(g, 0.92, 0.96, 0.68,
-                                          0.10, 0.35);
+                                          0.43, 0.95);
+        cairo_pattern_add_color_stop_rgba(g, 0.30, 1.0, 0.90,
+                                          0.32, 0.72);
+        cairo_pattern_add_color_stop_rgba(g, 0.55, 1.0, 0.84,
+                                          0.20, 0.42);
+        cairo_pattern_add_color_stop_rgba(g, 0.80, 0.99, 0.76,
+                                          0.12, 0.16);
         cairo_pattern_add_color_stop_rgba(g, 1.0, 0.96, 0.68,
                                           0.10, 0.0);
         cairo_set_source(c, g);
@@ -335,9 +335,9 @@ static void disc_sprites_init(void) {
         g = cairo_pattern_create_radial(cx, cy, 0, cx, cy,
                                         BEAD_R * 0.85f);
         cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.94,
-                                          0.43, 0.55);
-        cairo_pattern_add_color_stop_rgba(g, 0.5, 1.0, 0.85,
-                                          0.22, 0.38);
+                                          0.43, 0.50);
+        cairo_pattern_add_color_stop_rgba(g, 0.45, 1.0, 0.86,
+                                          0.24, 0.26);
         cairo_pattern_add_color_stop_rgba(g, 1.0, 0.96, 0.68,
                                           0.10, 0.0);
         cairo_set_source(c, g);
