@@ -478,14 +478,14 @@ static void buffer_draw(struct buffer *b) {
             double a, br;
             if (frac < 0.10) {
                 a = frac / 0.10;
-                br = 7 + 30 * frac;
+                br = 10 + 40 * frac;
             } else if (frac > 0.86) {
                 double q = (frac - 0.86) / 0.14;
                 a = 1 - q;
-                br = 13 * (1 - q) + 4;
+                br = 17 * (1 - q) + 6;
             } else {
                 a = 1.0;
-                br = 10 + 3 * sin(frac * 3.14159265);
+                br = 14 + 4 * sin(frac * 3.14159265);
             }
             if (a <= 0.01)
                 continue;
