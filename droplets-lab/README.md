@@ -661,3 +661,20 @@ no new data pipeline:
   three separation passes. Monday re-render: Bibimbap
   R 294, minis ring it, threads flow in. Tuesday demo
   re-rendered as regression check — Ramen family intact.
+- 2026-12-17 (v59): numpy purge completed + STAGED ON THE
+  PI. The first Pi run caught two more numpy sites the lab
+  never exercised off-VM: _glow_sprite (radial falloff —
+  now computed on a 128px grid and bicubic-upscaled) and
+  _resize_rgba (premultiplied resize — now PIL's own RGBa
+  pipeline). Labeled rim comparison vs v58: identical, no
+  dark contour. droplets.py + droplets_feed.py + SN Pro
+  fonts pushed to the repo (droplets-lab/, assets/fonts/);
+  Pi pulled them into ~/board/droplets/ and
+  ~/.local/share/fonts/. Pi proof render from the LIVE
+  outline (Monday's data): 23.9 s wall, memory comfortable
+  (576 MB available after), staged.png written to
+  ~/board/droplets/ — page NOT flipped; classic stays live
+  until Maddy's tagged outline lands and Boss says push.
+  Ambience installed the same session: ambience.m4a
+  sha256-verified on the Pi, droplets-ambience.service
+  enabled + active + silent (page gate closed).
