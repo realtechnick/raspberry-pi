@@ -950,6 +950,27 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
                 squash=0.96):
     d = ImageDraw.Draw(img)
     fnt, lines, block_h, lh, _fs = fit_label(d, label, R, squash)
+    sf = None
+    if sub:
+        # v60: fit the sub to the blob's chord at the sub's own
+        # height — it used to be drawn at one fixed size, so on
+        # a 3-line label the sub sat low in the narrow part of
+        # the blob and spilled past the rim ("Brown wax aging"
+        # on Finish heart shelf, Boss). Same chord model and
+        # 0.88 safety factor as fit_label; floor 24 px.
+        sf_size = max(36, R * 0.20)
+        while True:
+            sf = font(sf_size, 700)
+            asc_s, desc_s = sf.getmetrics()
+            lh_s = (asc_s + desc_s) * 1.04
+            off_s = -(R * 0.09) + block_h / 2 + R * 0.055 \
+                + lh_s / 2
+            chord_s = 2 * R * math.sqrt(
+                max(0.0, 1 - (off_s / (R * squash)) ** 2)) * 0.88
+            if d.textlength(sub, font=sf) <= chord_s \
+                    or sf_size <= 24:
+                break
+            sf_size *= 0.92
     ink = (DONE_NOW + (205,)) if (done or ghost) else (INK_NOW + (255,))
     y0 = cy - (R * 0.09 if sub else 0) - block_h / 2
     # soft dark shadow under the glyphs (Boss, v41): SN Pro read
@@ -971,11 +992,10 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
                 fill=(9, 40, 62, 105))
         yy += lh
     if sub:
-        sf0 = font(max(36, R * 0.20), 700)
-        sw0 = d.textlength(sub, font=sf0)
+        sw0 = d.textlength(sub, font=sf)
         sy0 = cy - (R * 0.09 if sub else 0) + block_h / 2 \
             + R * 0.055
-        sd.text((cx - sw0 / 2 - bx0, sy0 - by0 + 5), sub, font=sf0,
+        sd.text((cx - sw0 / 2 - bx0, sy0 - by0 + 5), sub, font=sf,
                 fill=(9, 40, 62, 70))
     img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(5)),
                         (bx0, by0))
@@ -988,7 +1008,6 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
         d.text((cx - w_ / 2, y), ln, font=fnt, fill=ink)
         y += lh
     if sub:
-        sf = font(max(36, R * 0.20), 700)
         sw_ = d.textlength(sub, font=sf)
         sy = cy - (R * 0.09 if sub else 0) + block_h / 2 + R * 0.055
         d.text((cx - sw_ / 2, sy), sub, font=sf,
