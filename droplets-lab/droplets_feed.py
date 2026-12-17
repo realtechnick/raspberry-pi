@@ -133,6 +133,31 @@ def render_frame(outline_path, out_path, hour=None):
     stack = D.render_stack(hour, items=items, weather=weather)
     frame = D.stack_frame(hour, 3.0, stack=stack)
     frame.convert("RGB").save(out_path)
+    # production split for the live layers (v63): bg.png is what
+    # swaybg shows in split mode, fg.png is glassd's glass, and
+    # threads.json drives bubbled's beads. Written beside the
+    # composite every render; temp + rename so the daemons
+    # never read a half-written file.
+    split_dir = os.path.dirname(os.path.abspath(out_path))
+    bg, fg = stack
+    bg.convert("RGB").save(out_path + ".bg_tmp.png")
+    os.replace(out_path + ".bg_tmp.png",
+               os.path.join(split_dir, "bg.png"))
+    fg.save(out_path + ".fg_tmp.png")
+    os.replace(out_path + ".fg_tmp.png",
+               os.path.join(split_dir, "fg.png"))
+    data = dict(
+        threads=[dict(frm=p["frm"], to=p["to"],
+                      pts=[[round(x), round(y)]
+                           for x, y in p["pts"]])
+                 for p in D.THREAD_PATHS],
+        blobs=[[round(x), round(y), round(r), sq]
+               for (x, y, r, sq) in D.BLOB_SPOTS],
+        dk=D.darkness(hour))
+    with open(out_path + ".threads_tmp.json", "w") as f:
+        json.dump(data, f)
+    os.replace(out_path + ".threads_tmp.json",
+               os.path.join(split_dir, "threads.json"))
     print(f"items={len(items)} done={len(done)} crit={len(crit)} "
           f"weather={weather} hour={hour:.2f} -> {out_path}")
 
