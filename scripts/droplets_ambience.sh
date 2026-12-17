@@ -7,7 +7,7 @@
 # The audio file itself is NOT in git (44 MB, and a rip): it
 # lives in the Supabase `droplets` bucket and on the Pi at
 # ~/board/droplets/ambience.m4a, fetched via a signed URL.
-AMBIENCE="$HOME/board/droplets/ambience.m4a"
+AMBIENCE="$HOME/board/droplets/ambience.opus"
 PAGE="$HOME/board/page_override"
 VOL=0.80
 # pin the HDMI sink by name: left to WirePlumber's restore
