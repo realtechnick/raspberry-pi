@@ -2178,34 +2178,40 @@ def _cast_shadow_tile(x, y, R, seed, squash, scol):
     return tile, int(tl_x), int(tl_y)
 
 
-def _crit_rim_tile(x, y, R, seed, squash):
-    """Critical status (v71, Boss's pick from the prototypes):
-    a soft red rim INSIDE the glass. The blob's outline is
-    stroked thick, blurred, then clipped by the blob's own
-    mask so only the inner half survives — the droplet gets
-    a rose-red edge without recoloring its body or needing
-    a shadow. (The Dec 17 shadow elimination had silently
-    removed the only crit signal; this restores it in the
-    glass.) Returns (tile, left, top)."""
+def _crit_glow_tile(x, y, R, seed, squash):
+    """Critical status (v72, Boss's final pick from the Dec
+    17 prototypes — he took the rim first, then switched to
+    this): a soft red glow gathered low inside the glass,
+    like the droplet is lit from within by something warm.
+    Nested ellipses build the falloff, blurred, then clipped
+    by the blob's own mask so the glow never leaves the
+    glass. (The shadow elimination had silently removed the
+    only crit signal — the red shadow; this restores it in
+    the glass.) Returns (tile, left, top)."""
     from PIL import ImageChops as _IC
     pts = blob_points(x, y, R, seed, squash)
-    pad = int(R * 0.13) + 30
+    pad = 56
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     left, top = int(min(xs)) - pad, int(min(ys)) - pad
     tw = int(max(xs)) + pad - left
     th = int(max(ys)) + pad - top
-    tpts = [(px - left, py - top) for (px, py) in pts]
-    rim = Image.new("L", (tw, th), 0)
-    rd = ImageDraw.Draw(rim)
-    rd.line(tpts + [tpts[0]], fill=165,
-            width=max(14, int(R * 0.13)), joint="curve")
-    rim = rim.filter(ImageFilter.GaussianBlur(22))
+    cx, cy = x - left, y + R * 0.52 - top
+    glow = Image.new("L", (tw, th), 0)
+    gd = ImageDraw.Draw(glow)
+    for i in range(18, 0, -1):
+        t = i / 18
+        rx, ry = R * 0.78 * t, R * 0.42 * t
+        gd.ellipse([cx - rx, cy - ry, cx + rx, cy + ry],
+                   fill=int(150 * (1 - t) ** 1.1) + 10)
+    glow = glow.filter(ImageFilter.GaussianBlur(28))
+    mpts = blob_points(x, y, R * 0.97, seed, squash)
     mask = Image.new("L", (tw, th), 0)
-    ImageDraw.Draw(mask).polygon(tpts, fill=255)
-    mask = mask.filter(ImageFilter.GaussianBlur(6))
-    tile = Image.new("RGBA", (tw, th), (222, 58, 46, 255))
-    tile.putalpha(_IC.multiply(rim, mask))
+    ImageDraw.Draw(mask).polygon(
+        [(px - left, py - top) for (px, py) in mpts], fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(10))
+    tile = Image.new("RGBA", (tw, th), (240, 70, 48, 255))
+    tile.putalpha(_IC.multiply(glow, mask))
     return tile, left, top
 
 
@@ -2255,7 +2261,7 @@ def render_stack(hour, variant="pools", items=None,
                      done=is_done, ghost=is_ghost, squash=squash,
                      flat=True)
         if label in CRIT and not is_done:
-            tile, tx, ty = _crit_rim_tile(x, y, R, seed, squash)
+            tile, tx, ty = _crit_glow_tile(x, y, R, seed, squash)
             fg.alpha_composite(tile, (tx, ty))
         bubble_text(fg, x, y, R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
@@ -2335,7 +2341,7 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
         glass_bubble(img, x, y, R, info["color"], seed,
                      done=is_done, ghost=is_ghost, squash=squash)
         if label in CRIT and not is_done:
-            tile, tx, ty = _crit_rim_tile(x, y, R, seed, squash)
+            tile, tx, ty = _crit_glow_tile(x, y, R, seed, squash)
             img.alpha_composite(tile, (tx, ty))
         bubble_text(img, x, y, R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
