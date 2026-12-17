@@ -2127,6 +2127,50 @@ def drips_layer(t):
                   outline=(238, 246, 255, int(225 * a)), width=4)
     return layer
 
+def _cast_shadow_tile(x, y, R, seed, squash, scol):
+    """One droplet's cast shadow (v67 redesign, Boss: the
+    ellipses read as pill blobs that float — a shadow has to
+    be CAST from its droplet). The shape is the blob's own
+    silhouette squashed onto the ground: each outline point
+    keeps its x (stance widened a touch, nudged a hair
+    down-sun) while its height above the blob's bottom is
+    compressed to 34%, so the shadow's contour mirrors the
+    droplet that casts it. Density is graded — strongest at
+    the contact line, easing to a third at the far edge —
+    and the tile blurs in proportion to R.
+    Returns (tile, left, top)."""
+    from PIL import ImageChops as _IC
+    pts = blob_points(x, y, R, seed, squash)
+    bottom = max(py for (_px, py) in pts)
+    tl_x, tl_y = x - 1.25 * R, bottom - 0.85 * R
+    tw, th = int(2.5 * R), int(1.25 * R)
+    tile = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tile)
+    td.polygon([(x + (px - x) * 0.98 + R * 0.02 - tl_x,
+                 bottom + (py - bottom) * 0.34 + R * 0.03
+                 - tl_y) for (px, py) in pts], fill=scol)
+    # the contact line sits at 0.85R of the 1.25R tile —
+    # 68% down the gradient. Above it the shadow hides under
+    # the glass (kept moderate), at it the density is full,
+    # below it the penumbra eases away.
+    lut = []
+    for v in range(256):
+        f = v / 255.0
+        if f < 0.55:
+            m = 0.35 + (f / 0.55) * 0.45
+        elif f < 0.68:
+            m = 0.80 + ((f - 0.55) / 0.13) * 0.20
+        else:
+            m = 1.0 - ((f - 0.68) / 0.32) * 0.70
+        lut.append(int(255 * m))
+    grad = Image.linear_gradient("L").resize((tw, th)) \
+        .point(lut)
+    tile.putalpha(_IC.multiply(tile.getchannel("A"), grad))
+    tile = tile.filter(
+        ImageFilter.GaussianBlur(max(8, R * 0.05)))
+    return tile, int(tl_x), int(tl_y)
+
+
 def render_stack(hour, variant="pools", items=None,
                  weather="clear"):
     """Boss's layered design (v24): a (background, foreground) pair.
@@ -2162,7 +2206,6 @@ def render_stack(hour, variant="pools", items=None,
     # This layer composites over the live underlay, so a shadow
     # correctly falls on whatever is beneath, bubbles included.
     sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sh)
     import zlib as _zl3
     for (label, _s, _i, x, y, R, is_done, _g, _sq) in placed:
         if is_done:
@@ -2171,23 +2214,13 @@ def render_stack(hour, variant="pools", items=None,
             scol = (224, 44, 44, 150)
         else:
             scol = (22, 38, 34, 84)
-        # anchored to the blob's REAL bottom (v65) and
-        # shaped by its own outline (v66, Boss: the v65 band
-        # hovered below the glass like a separate lozenge).
-        # The ellipse is centered ON the bottom point — its
-        # top half tucks under the glass so the visible part
-        # is a crescent hugging the base — and its width is
-        # the blob's own width across its lower third, so
-        # each shadow fits its droplet's stance.
-        pts = blob_points(x, y, R,
-                          _zl3.crc32(label.encode()) % 10000, _sq)
-        bottom = max(py for (_px, py) in pts)
-        halfw = max(abs(px - x) for (px, py) in pts
-                    if py > bottom - R * 0.35)
-        sd.ellipse([x - halfw * 0.92, bottom - R * 0.13,
-                    x + halfw * 0.92, bottom + R * 0.13],
-                   fill=scol)
-    fg.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)))
+        # cast shadows (v67): each droplet's own squashed
+        # silhouette, graded from its contact line
+        tile, tx, ty = _cast_shadow_tile(
+            x, y, R, _zl3.crc32(label.encode()) % 10000, _sq,
+            scol)
+        sh.alpha_composite(tile, (tx, ty))
+    fg.alpha_composite(sh)
     import zlib
     for (label, sub, info, x, y, R, is_done, is_ghost,
          squash) in placed:
@@ -2267,7 +2300,6 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
                                squash), fill=255)
     foot = foot.filter(ImageFilter.GaussianBlur(4))
     sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sh)
     import zlib as _zl4
     for (label, _s, _i, x, y, R, is_done, _g, _sq) in placed:
         if is_done:
@@ -2276,17 +2308,11 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
             scol = (224, 44, 44, 150)
         else:
             scol = (22, 38, 34, 84)
-        # anchored to the blob's real bottom and shaped by
-        # its outline (v66, as in render_stack)
-        pts = blob_points(x, y, R,
-                          _zl4.crc32(label.encode()) % 10000, _sq)
-        bottom = max(py for (_px, py) in pts)
-        halfw = max(abs(px - x) for (px, py) in pts
-                    if py > bottom - R * 0.35)
-        sd.ellipse([x - halfw * 0.92, bottom - R * 0.13,
-                    x + halfw * 0.92, bottom + R * 0.13],
-                   fill=scol)
-    sh = sh.filter(ImageFilter.GaussianBlur(18))
+        # cast shadows (v67, as in render_stack)
+        tile, tx, ty = _cast_shadow_tile(
+            x, y, R, _zl4.crc32(label.encode()) % 10000, _sq,
+            scol)
+        sh.alpha_composite(tile, (tx, ty))
     sha = ImageChops.multiply(sh.split()[3],
                               ImageChops.invert(foot))
     sh.putalpha(sha)
