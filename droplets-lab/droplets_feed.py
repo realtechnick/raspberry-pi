@@ -81,6 +81,7 @@ def build_items(outline):
             imp = 1.0
         items.append(D._it(
             label, cluster, imp=imp,
+            kind=row.get("kind") or "normal",
             sub=(row.get("sub") or None),
             part_of=row.get("part_of"),
             link=row.get("link"),
@@ -107,14 +108,10 @@ def _ordinal(day):
     return f"{day}" + {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
 
 
-def main():
-    outline_path = (sys.argv[1] if len(sys.argv) > 1
-                    else "/home/technick/board/day_outline.json")
-    out_path = (sys.argv[2] if len(sys.argv) > 2
-                else "/home/technick/board/droplets/staged.png")
+def render_frame(outline_path, out_path, hour=None):
     now = datetime.now()
-    hour = (float(sys.argv[3]) if len(sys.argv) > 3
-            else now.hour + now.minute / 60.0)
+    if hour is None:
+        hour = now.hour + now.minute / 60.0
     with open(outline_path) as f:
         outline = json.load(f)
     items, done, crit = build_items(outline)
@@ -138,6 +135,15 @@ def main():
     frame.convert("RGB").save(out_path)
     print(f"items={len(items)} done={len(done)} crit={len(crit)} "
           f"weather={weather} hour={hour:.2f} -> {out_path}")
+
+
+def main():
+    outline_path = (sys.argv[1] if len(sys.argv) > 1
+                    else "/home/technick/board/day_outline.json")
+    out_path = (sys.argv[2] if len(sys.argv) > 2
+                else "/home/technick/board/droplets/staged.png")
+    hour = (float(sys.argv[3]) if len(sys.argv) > 3 else None)
+    render_frame(outline_path, out_path, hour)
 
 
 if __name__ == "__main__":
