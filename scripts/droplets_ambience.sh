@@ -9,7 +9,7 @@
 # ~/board/droplets/ambience.m4a, fetched via a signed URL.
 AMBIENCE="$HOME/board/droplets/ambience.opus"
 PAGE="$HOME/board/page_override"
-VOL=0.80
+VOL=1.00
 # pin the HDMI sink by name: left to WirePlumber's restore
 # logic, pw-play landed on the analog fallback output and
 # the ambience played into nothing (Boss, 2026-12-17)
