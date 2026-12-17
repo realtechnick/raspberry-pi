@@ -2181,37 +2181,45 @@ def _cast_shadow_tile(x, y, R, seed, squash, scol):
 def _crit_glow_tile(x, y, R, seed, squash):
     """Critical status (v72, Boss's final pick from the Dec
     17 prototypes — he took the rim first, then switched to
-    this): a soft red glow gathered low inside the glass,
-    like the droplet is lit from within by something warm.
-    Nested ellipses build the falloff, blurred, then clipped
-    by the blob's own mask so the glow never leaves the
-    glass. (The shadow elimination had silently removed the
-    only crit signal — the red shadow; this restores it in
-    the glass.) Returns (tile, left, top)."""
+    this): a soft red glow inside the glass. v73 (Boss):
+    the v72 glow floated in the bottom-center — an ellipse
+    placed by formula, blind to the blob's real shape and
+    squash. Now everything is measured off the blob's own
+    outline: the glow is a vertical gradient clipped by the
+    blob's mask, peaking AT the blob's actual bottom edge
+    and falling off over the lower half of its actual
+    height, so the red pools along the inner bottom of
+    every droplet, whatever its size. (The shadow
+    elimination had silently removed the only crit signal —
+    the red shadow; this restores it in the glass.)
+    Returns (tile, left, top)."""
     from PIL import ImageChops as _IC
     pts = blob_points(x, y, R, seed, squash)
-    pad = 56
+    pad = 40
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     left, top = int(min(xs)) - pad, int(min(ys)) - pad
     tw = int(max(xs)) + pad - left
     th = int(max(ys)) + pad - top
-    cx, cy = x - left, y + R * 0.52 - top
-    glow = Image.new("L", (tw, th), 0)
-    gd = ImageDraw.Draw(glow)
-    for i in range(18, 0, -1):
-        t = i / 18
-        rx, ry = R * 0.78 * t, R * 0.42 * t
-        gd.ellipse([cx - rx, cy - ry, cx + rx, cy + ry],
-                   fill=int(150 * (1 - t) ** 1.1) + 10)
-    glow = glow.filter(ImageFilter.GaussianBlur(28))
-    mpts = blob_points(x, y, R * 0.97, seed, squash)
+    btop, bbot = min(ys), max(ys)
+    glow_h = (bbot - btop) * 0.52
+    grad = Image.new("L", (tw, th), 0)
+    gd = ImageDraw.Draw(grad)
+    for ty in range(th):
+        wy = top + ty
+        f = (wy - (bbot - glow_h)) / glow_h
+        if f > 0:
+            gd.line([(0, ty), (tw, ty)],
+                    fill=int(165 * min(f, 1.0) ** 1.35))
+    mpts = blob_points(x, y, R * 0.96, seed, squash)
     mask = Image.new("L", (tw, th), 0)
     ImageDraw.Draw(mask).polygon(
         [(px - left, py - top) for (px, py) in mpts], fill=255)
-    mask = mask.filter(ImageFilter.GaussianBlur(10))
+    mask = mask.filter(ImageFilter.GaussianBlur(8))
+    alpha = _IC.multiply(grad, mask).filter(
+        ImageFilter.GaussianBlur(10))
     tile = Image.new("RGBA", (tw, th), (240, 70, 48, 255))
-    tile.putalpha(_IC.multiply(glow, mask))
+    tile.putalpha(alpha)
     return tile, left, top
 
 
