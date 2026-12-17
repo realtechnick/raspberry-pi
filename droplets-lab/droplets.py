@@ -293,15 +293,20 @@ def sky_stops(hour):
             (0.80, cols[3]), (1.00, cols[4])]
 
 def _glow_sprite(size, rgb, peak, power=2.0):
-    import numpy as np
-    yy, xx = np.mgrid[0:size, 0:size]
-    r = np.sqrt((xx - size / 2) ** 2 + (yy - size / 2) ** 2) \
-        / (size / 2)
-    a = np.clip(1 - r, 0, 1) ** power * peak
-    arr = np.zeros((size, size, 4), np.uint8)
-    arr[..., 0], arr[..., 1], arr[..., 2] = rgb
-    arr[..., 3] = a.astype(np.uint8)
-    return Image.fromarray(arr, "RGBA")
+    # numpy-free (v57 follow-up — the Pi has no numpy): the
+    # falloff is perfectly smooth, so it's computed on a
+    # small grid and upscaled bicubic; visually identical.
+    S = 128
+    small = Image.new("L", (S, S))
+    px = small.load()
+    c = (S - 1) / 2.0
+    for yy in range(S):
+        for xx in range(S):
+            r = math.hypot(xx - c, yy - c) / (S / 2)
+            px[xx, yy] = int(max(0.0, 1.0 - r) ** power * peak)
+    out = Image.new("RGBA", (size, size), rgb + (0,))
+    out.putalpha(small.resize((size, size), Image.BICUBIC))
+    return out
 
 WX_TREAT = {
     "clear":    dict(desat=0.0,  dim=1.0,  sun=1.0,  precip=None,
@@ -634,18 +639,11 @@ def _resize_rgba(img, size):
     independently, so the black RGB of fully transparent pixels
     contaminates the silhouette — it drew a thin dark contour around
     every bubble that survived three rounds of 'rim removal').
-    Premultiply by alpha, resize, unpremultiply."""
-    import numpy as np
-    a = np.asarray(img).astype(np.float32)
-    al = a[..., 3:4] / 255.0
-    a[..., :3] *= al
-    tmp = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8),
-                          "RGBA").resize(size, Image.LANCZOS)
-    a = np.asarray(tmp).astype(np.float32)
-    al = a[..., 3:4] / 255.0
-    a[..., :3] = np.clip(a[..., :3] / np.where(al == 0, 1.0, al),
-                         0, 255)
-    return Image.fromarray(a.astype(np.uint8), "RGBA")
+    Premultiply by alpha, resize, unpremultiply.
+    numpy-free (v57 follow-up): PIL's own RGBa mode is the
+    same premultiplied pipeline."""
+    return img.convert("RGBa").resize(size, Image.LANCZOS) \
+        .convert("RGBA")
 
 def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
                  squash=0.96, flat=False):
