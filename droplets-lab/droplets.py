@@ -1900,20 +1900,25 @@ def thread_beads_layer(paths, t, travel=7.0):
             if BLOB_SPOTS and _inside_blob(x, y, BLOB_SPOTS):
                 # inside a droplet the bead goes soft again
                 d.ellipse([x - br, y - br, x + br, y + br],
-                          fill=(255, 232, 120, int(60 * a)),
-                          outline=(255, 240, 110, int(140 * a)),
-                          width=3)
+                          fill=(255, 232, 120, int(60 * a)))
             else:
                 # v69: saturated lemon — the old pale gold
-                # matched the line's own core and vanished
-                d.ellipse([x - br - 3, y - br - 3, x + br + 3,
-                           y + br + 3],
-                          fill=(250, 190, 40, int(80 * a)))
+                # matched the line's own core and vanished.
+                # v70 (Boss): softer, diffuse edges — stacked
+                # translucent halos, no outline, and the whole
+                # bead layer gets a small blur below.
+                d.ellipse([x - br * 1.5, y - br * 1.5,
+                           x + br * 1.5, y + br * 1.5],
+                          fill=(255, 226, 90, int(40 * a)))
+                d.ellipse([x - br * 1.15, y - br * 1.15,
+                           x + br * 1.15, y + br * 1.15],
+                          fill=(255, 220, 70, int(80 * a)))
                 d.ellipse([x - br, y - br, x + br, y + br],
-                          fill=(255, 216, 48, int(200 * a)),
-                          outline=(255, 240, 110, int(255 * a)),
-                          width=3)
-    return layer
+                          fill=(255, 226, 80, int(150 * a)))
+                d.ellipse([x - br * 0.5, y - br * 0.5,
+                           x + br * 0.5, y + br * 0.5],
+                          fill=(255, 244, 140, int(200 * a)))
+    return layer.filter(ImageFilter.GaussianBlur(3))
 
 def _set_inks(hour):
     global INK_NOW, DONE_NOW, SUB_NOW, HALO_NOW
