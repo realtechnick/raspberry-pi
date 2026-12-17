@@ -1891,25 +1891,27 @@ def thread_beads_layer(paths, t, travel=7.0):
             frac = (t / travel + k / 3.0) % 1.0
             x, y = pts[min(n, int(frac * n))]
             if frac < 0.10:
-                a, br = frac / 0.10, 10 + 40 * frac
+                a, br = frac / 0.10, 16 + 56 * frac
             elif frac > 0.86:
                 q = (frac - 0.86) / 0.14
-                a, br = 1 - q, 17 * (1 - q) + 6
+                a, br = 1 - q, 24 * (1 - q) + 9
             else:
-                a, br = 1.0, 14 + 4 * math.sin(frac * math.pi)
+                a, br = 1.0, 22 + 5 * math.sin(frac * math.pi)
             if BLOB_SPOTS and _inside_blob(x, y, BLOB_SPOTS):
                 # inside a droplet the bead goes soft again
                 d.ellipse([x - br, y - br, x + br, y + br],
-                          fill=(255, 232, 170, int(40 * a)),
-                          outline=(255, 226, 150, int(120 * a)),
+                          fill=(255, 232, 120, int(60 * a)),
+                          outline=(255, 240, 110, int(140 * a)),
                           width=3)
             else:
+                # v69: saturated lemon — the old pale gold
+                # matched the line's own core and vanished
                 d.ellipse([x - br - 3, y - br - 3, x + br + 3,
                            y + br + 3],
-                          fill=(255, 196, 96, int(55 * a)))
+                          fill=(250, 190, 40, int(80 * a)))
                 d.ellipse([x - br, y - br, x + br, y + br],
-                          fill=(255, 224, 150, int(90 * a)),
-                          outline=(255, 238, 190, int(170 * a)),
+                          fill=(255, 216, 48, int(200 * a)),
+                          outline=(255, 240, 110, int(255 * a)),
                           width=3)
     return layer
 
