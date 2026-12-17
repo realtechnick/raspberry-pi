@@ -1,0 +1,339 @@
+/* glassd — the droplets board's glass presenter.
+ *
+ * A zwlr_layer_shell_v1 surface on the TOP layer showing
+ * ~/board/droplets/fg.png (the droplets foreground: glass
+ * bubbles at flat alpha, thread lines, captions, title) over
+ * bubbled's animated middle layer and the swaybg background.
+ * The image is static between board renders (~1/min): glassd
+ * polls the file's mtime and re-presents when it changes.
+ * Buffer 1920x1080 + viewporter destination, the snowd trick.
+ * If this client dies the glass simply vanishes (the bg and
+ * animation remain) — boardd's composite mode is the fallback.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <time.h>
+#include <unistd.h>
+#include <poll.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <wayland-client.h>
+#include <cairo/cairo.h>
+
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
+
+#define BW 1920
+#define BH 1080
+
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct zwlr_layer_shell_v1 *layer_shell;
+static struct wp_viewporter *viewporter;
+static struct wp_viewport *viewport;
+static struct wl_surface *surface;
+static struct zwlr_layer_surface_v1 *layer_surface;
+static bool configured;
+static volatile int surface_closed;
+static uint32_t surface_created_wall;
+static uint32_t recreate_after;
+
+static cairo_surface_t *fg_img;
+static time_t fg_mtime;
+static bool fg_dirty = true;
+
+static uint32_t wall_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+static char *home_path(const char *rel) {
+    static char buf[512];
+    snprintf(buf, sizeof(buf), "%s/%s", getenv("HOME"), rel);
+    return buf;
+}
+
+static void load_fg(void) {
+    const char *path = home_path("board/droplets/fg.png");
+    struct stat st;
+    if (stat(path, &st) != 0)
+        return;
+    if (st.st_mtime == fg_mtime && fg_img)
+        return;
+    cairo_surface_t *img = cairo_image_surface_create_from_png(
+        path);
+    if (cairo_surface_status(img) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(img);
+        return;
+    }
+    if (fg_img)
+        cairo_surface_destroy(fg_img);
+    fg_img = img;
+    fg_mtime = st.st_mtime;
+    fg_dirty = true;
+    fprintf(stderr, "glassd: fg.png loaded (%dx%d)\n",
+            cairo_image_surface_get_width(img),
+            cairo_image_surface_get_height(img));
+}
+
+struct buffer {
+    struct wl_buffer *wlbuf;
+    uint8_t *px;
+    cairo_surface_t *cs;
+    cairo_t *cr;
+    bool busy;
+};
+static struct buffer the_buf;
+static int b_seq;
+
+static void buffer_release(void *data, struct wl_buffer *wlbuf) {
+    (void)data;
+    (void)wlbuf;
+    the_buf.busy = false;
+}
+static const struct wl_buffer_listener buffer_listener = {
+    .release = buffer_release,
+};
+
+static void buffer_init(struct buffer *b) {
+    int stride = BW * 4;
+    int size = stride * BH;
+    char name[64];
+    snprintf(name, sizeof(name), "/glassd-%d-%d", getpid(),
+             b_seq++);
+    int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (fd >= 0)
+        shm_unlink(name);
+    if (fd < 0 || ftruncate(fd, size) < 0) {
+        perror("shm_open");
+        exit(1);
+    }
+    uint8_t *px = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                       MAP_SHARED, fd, 0);
+    if (px == MAP_FAILED) {
+        perror("mmap");
+        exit(1);
+    }
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+    b->wlbuf = wl_shm_pool_create_buffer(pool, 0, BW, BH, stride,
+                                         WL_SHM_FORMAT_ARGB8888);
+    wl_buffer_add_listener(b->wlbuf, &buffer_listener, b);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    b->px = px;
+    b->cs = cairo_image_surface_create_for_data(
+        px, CAIRO_FORMAT_ARGB32, BW, BH, stride);
+    b->cr = cairo_create(b->cs);
+}
+
+static void present(void) {
+    if (!configured || !fg_img || the_buf.busy)
+        return;
+    if (!the_buf.wlbuf)
+        buffer_init(&the_buf);
+    cairo_t *cr = the_buf.cr;
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+    cairo_paint(cr);
+    cairo_restore(cr);
+    int iw = cairo_image_surface_get_width(fg_img);
+    int ih = cairo_image_surface_get_height(fg_img);
+    cairo_save(cr);
+    cairo_scale(cr, (double)BW / iw, (double)BH / ih);
+    cairo_set_source_surface(cr, fg_img, 0, 0);
+    cairo_paint(cr);
+    cairo_restore(cr);
+    cairo_surface_flush(the_buf.cs);
+    the_buf.busy = true;
+    wl_surface_attach(surface, the_buf.wlbuf, 0, 0);
+    wl_surface_damage_buffer(surface, 0, 0, BW, BH);
+    wl_surface_commit(surface);
+    fg_dirty = false;
+}
+
+static void layer_configure(void *data,
+                            struct zwlr_layer_surface_v1 *ls,
+                            uint32_t serial, uint32_t w,
+                            uint32_t h) {
+    (void)data;
+    (void)ls;
+    (void)w;
+    (void)h;
+    zwlr_layer_surface_v1_ack_configure(layer_surface, serial);
+    if (!configured) {
+        configured = true;
+        fprintf(stderr, "glassd: configured\n");
+        present();
+    }
+}
+static void layer_closed(void *data,
+                         struct zwlr_layer_surface_v1 *ls) {
+    (void)data;
+    (void)ls;
+    surface_closed = 1;
+}
+static const struct zwlr_layer_surface_v1_listener layer_listener = {
+    .configure = layer_configure,
+    .closed = layer_closed,
+};
+
+static void destroy_surface(void) {
+    if (layer_surface)
+        zwlr_layer_surface_v1_destroy(layer_surface);
+    layer_surface = NULL;
+    if (viewport)
+        wp_viewport_destroy(viewport);
+    viewport = NULL;
+    if (surface)
+        wl_surface_destroy(surface);
+    surface = NULL;
+    configured = false;
+    the_buf.busy = false;
+    fg_dirty = true;
+}
+
+static int surf_w = 3840, surf_h = 2160;
+static int perf_on(void) {
+    char path[256], buf[64] = "";
+    snprintf(path, sizeof(path), "%s/board/perf_mode",
+             getenv("HOME"));
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fgets(buf, sizeof(buf), f) == NULL)
+            buf[0] = 0;
+        fclose(f);
+    }
+    return strncmp(buf, "1080p", 5) == 0;
+}
+
+static void create_surface(void) {
+    surface = wl_compositor_create_surface(compositor);
+    viewport = wp_viewporter_get_viewport(viewporter, surface);
+    wp_viewport_set_destination(viewport, surf_w, surf_h);
+    layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+        layer_shell, surface, NULL,
+        ZWLR_LAYER_SHELL_V1_LAYER_TOP, "glassd");
+    zwlr_layer_surface_v1_add_listener(layer_surface,
+                                       &layer_listener, NULL);
+    zwlr_layer_surface_v1_set_anchor(
+        layer_surface,
+        ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 0);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(
+        layer_surface,
+        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    zwlr_layer_surface_v1_set_size(layer_surface, surf_w,
+                                   surf_h);
+    wl_surface_commit(surface);
+    surface_created_wall = wall_now_ms();
+}
+
+static void registry_global(void *data, struct wl_registry *reg,
+                            uint32_t name, const char *iface,
+                            uint32_t version) {
+    (void)data;
+    (void)version;
+    if (strcmp(iface, wl_compositor_interface.name) == 0)
+        compositor = wl_registry_bind(reg, name,
+                                      &wl_compositor_interface, 4);
+    else if (strcmp(iface, wl_shm_interface.name) == 0)
+        shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+    else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0)
+        layer_shell = wl_registry_bind(
+            reg, name, &zwlr_layer_shell_v1_interface, 1);
+    else if (strcmp(iface, wp_viewporter_interface.name) == 0)
+        viewporter = wl_registry_bind(reg, name,
+                                      &wp_viewporter_interface, 1);
+}
+static void registry_remove(void *data, struct wl_registry *reg,
+                            uint32_t name) {
+    (void)data;
+    (void)reg;
+    (void)name;
+}
+static const struct wl_registry_listener registry_listener = {
+    .global = registry_global,
+    .global_remove = registry_remove,
+};
+
+int main(void) {
+    /* page gate: glassd belongs to the droplets page only */
+    {
+        char path[256], buf[64] = "";
+        snprintf(path, sizeof(path), "%s/board/page_override",
+                 getenv("HOME"));
+        FILE *f = fopen(path, "r");
+        if (f) {
+            if (fgets(buf, sizeof(buf), f) == NULL)
+                buf[0] = 0;
+            fclose(f);
+        }
+        if (strncmp(buf, "droplets", 8) != 0)
+            return 0;
+    }
+    if (perf_on()) {
+        surf_w = 1920;
+        surf_h = 1080;
+    }
+    load_fg();
+
+    struct wl_display *display = wl_display_connect(NULL);
+    if (!display) {
+        fprintf(stderr, "glassd: cannot connect to wayland\n");
+        return 1;
+    }
+    struct wl_registry *reg = wl_display_get_registry(display);
+    wl_registry_add_listener(reg, &registry_listener, NULL);
+    wl_display_roundtrip(display);
+    if (!compositor || !shm || !layer_shell || !viewporter) {
+        fprintf(stderr, "glassd: missing globals\n");
+        return 1;
+    }
+    create_surface();
+
+    uint32_t last_poll = 0;
+    for (;;) {
+        while (wl_display_prepare_read(display) != 0)
+            wl_display_dispatch_pending(display);
+        wl_display_flush(display);
+        struct pollfd pfd = {.fd = wl_display_get_fd(display),
+                             .events = POLLIN};
+        int r = poll(&pfd, 1, 250);
+        if (r > 0 && (pfd.revents & POLLIN))
+            wl_display_read_events(display);
+        else
+            wl_display_cancel_read(display);
+        if (wl_display_dispatch_pending(display) < 0)
+            break;
+        if (wall_now_ms() - last_poll > 1000) {
+            last_poll = wall_now_ms();
+            load_fg();
+            if (fg_dirty)
+                present();
+        }
+        if (surface_closed) {
+            destroy_surface();
+            surface_closed = 0;
+            recreate_after = wall_now_ms() + 2000;
+        }
+        if (!surface && wall_now_ms() >= recreate_after)
+            create_surface();
+        if (surface && !configured
+            && wall_now_ms() - surface_created_wall > 5000) {
+            fprintf(stderr, "glassd: never configured, "
+                            "recreating\n");
+            surface_closed = 1;
+            continue;
+        }
+    }
+    return 0;
+}
