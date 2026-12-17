@@ -1047,21 +1047,26 @@ def _inside_blob(x, y, blobs):
 def draw_connection(img, p1, p2, bend=0.16, beads=True,
                     blobs=None):
     pts = _bezier(p1, p2, bend)
-    # SOFT everywhere first — the original pale recipe
+    # WARM THREAD (v64, Kelsie: the slate-and-white line read
+    # too harsh — softer, diffuse, yellow). Both passes are
+    # warm gold and each is blurred before compositing, so the
+    # line falls off like light through water instead of
+    # ending at a crisp edge.
+    # SOFT everywhere first: a wide faint glow + a pale core.
     soft = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ds = ImageDraw.Draw(soft)
-    ds.line(pts, fill=(30, 110, 140, 36), width=13)
-    ds.line(pts, fill=(255, 255, 255, 92), width=5)
-    img.alpha_composite(soft)
-    # BOLD only OUTSIDE the bubbles (Boss): the confident
-    # dual-tone line travels the open sky, then softens as it
-    # dives into a droplet — the blob interiors are punched
-    # out of the bold pass with a blurred mask, so the line
-    # fades at the rim instead of cliff-cutting.
+    ds.line(pts, fill=(255, 190, 90, 40), width=19)
+    ds.line(pts, fill=(255, 226, 155, 72), width=7)
+    img.alpha_composite(soft.filter(ImageFilter.GaussianBlur(5)))
+    # PRESENT only OUTSIDE the bubbles: the glow travels the
+    # open sky, then softens as it dives into a droplet — the
+    # blob interiors are punched out with a blurred mask, so
+    # the line fades at the rim instead of cliff-cutting.
     bold = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     db = ImageDraw.Draw(bold)
-    db.line(pts, fill=(16, 60, 84, 105), width=15)
-    db.line(pts, fill=(255, 255, 255, 165), width=6)
+    db.line(pts, fill=(255, 186, 82, 62), width=21)
+    db.line(pts, fill=(255, 214, 120, 148), width=8)
+    db.line(pts, fill=(255, 242, 205, 118), width=3)
     if blobs:
         from PIL import ImageChops
         cut = Image.new("L", (W, H), 0)
@@ -1072,7 +1077,7 @@ def draw_connection(img, p1, p2, bend=0.16, beads=True,
         cut = cut.filter(ImageFilter.GaussianBlur(6))
         bold.putalpha(ImageChops.subtract(bold.getchannel("A"),
                                           cut))
-    img.alpha_composite(bold)
+    img.alpha_composite(bold.filter(ImageFilter.GaussianBlur(4)))
     if beads:
         simple = [(b[0], b[1], b[2], b[4]) for b in blobs] \
             if blobs else None
@@ -1082,13 +1087,13 @@ def draw_connection(img, p1, p2, bend=0.16, beads=True,
             if simple and _inside_blob(x, y, simple):
                 ds2 = ImageDraw.Draw(img)
                 ds2.ellipse([x - br, y - br, x + br, y + br],
-                            outline=(255, 255, 255, 115), width=3)
+                            outline=(255, 232, 170, 115), width=3)
             else:
                 db2 = ImageDraw.Draw(img)
                 db2.ellipse([x - br - 2, y - br - 2, x + br + 2,
-                             y + br + 2], fill=(16, 60, 84, 70))
+                             y + br + 2], fill=(255, 196, 96, 60))
                 db2.ellipse([x - br, y - br, x + br, y + br],
-                            outline=(255, 255, 255, 170), width=3)
+                            outline=(255, 228, 160, 170), width=3)
 
 # ---------------------------------------------------------------- chrome
 
@@ -1895,16 +1900,16 @@ def thread_beads_layer(paths, t, travel=7.0):
             if BLOB_SPOTS and _inside_blob(x, y, BLOB_SPOTS):
                 # inside a droplet the bead goes soft again
                 d.ellipse([x - br, y - br, x + br, y + br],
-                          fill=(255, 255, 255, int(46 * a)),
-                          outline=(255, 255, 255, int(150 * a)),
+                          fill=(255, 232, 170, int(40 * a)),
+                          outline=(255, 226, 150, int(120 * a)),
                           width=3)
             else:
                 d.ellipse([x - br - 3, y - br - 3, x + br + 3,
                            y + br + 3],
-                          fill=(16, 60, 84, int(80 * a)))
+                          fill=(255, 196, 96, int(55 * a)))
                 d.ellipse([x - br, y - br, x + br, y + br],
-                          fill=(255, 255, 255, int(64 * a)),
-                          outline=(255, 255, 255, int(185 * a)),
+                          fill=(255, 224, 150, int(90 * a)),
+                          outline=(255, 238, 190, int(170 * a)),
                           width=3)
     return layer
 
