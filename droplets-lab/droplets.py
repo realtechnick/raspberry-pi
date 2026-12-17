@@ -1805,6 +1805,18 @@ def infer_threads(items):
                 pairs.append((anchor, s["label"])
                              if m.group(1) == "after"
                              else (s["label"], anchor))
+    # errand pairs (v62, Boss): "Order groceries" exists to be
+    # put away — an Order X item threads to a Put X away item
+    # when both are on the board. Declared chains (trash ->
+    # bathroom -> mop) stay Maddy's to pack via link; this one
+    # pattern is safe to infer because the labels name it.
+    labels = {s["label"].lower(): s["label"] for s in items}
+    for s in items:
+        m = re.match(r"order\s+(.+)", s["label"].strip().lower())
+        if m:
+            tgt = labels.get("put %s away" % m.group(1).strip())
+            if tgt and tgt != s["label"]:
+                pairs.append((s["label"], tgt))
     timed = sorted((s for s in items if s.get("time") is not None),
                    key=lambda s: s["time"])
     for a, b in zip(timed, timed[1:]):
