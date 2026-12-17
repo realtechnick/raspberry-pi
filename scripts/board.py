@@ -1718,7 +1718,16 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
                 open(stamp, "w").write(key)
             except Exception:
                 pass
-        shutil.copyfile(cache, OUT)
+        # split mode (v63): when bubbled + glassd are live, the
+        # wallpaper layer is the droplets BACKGROUND only and
+        # the glass rides its own layer surface on top; the
+        # composite cache stays the fallback when split is off
+        src_file = cache
+        if os.path.exists(os.path.join(ddir, "split.on")):
+            bg = os.path.join(ddir, "bg.png")
+            if os.path.exists(bg):
+                src_file = bg
+        shutil.copyfile(src_file, OUT)
         return OUT
 
     # ---------- INVENTORY PAGE (full-page takeover) ----------
