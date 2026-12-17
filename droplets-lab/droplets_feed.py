@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Droplets feed adapter: day_outline.json -> droplets frame.
+
+Reads the board's live outline (the same file the classic board
+renders), builds droplet specs per FEED_CONTRACT.md — Maddy's
+tags when present, Secundo's inference fallback when not — and
+renders one droplets frame.
+
+STAGING tool (v57, 2026-12-17): writes a PNG where told; it
+never touches board.png, page_override, or the live page. The
+flip to production waits for Boss's word.
+
+Usage: droplets_feed.py [outline.json] [out.png] [hour]
+"""
+import json
+import os
+import re
+import sys
+from datetime import datetime
+
+import droplets as D
+
+OUT_WORDS = ("ship", "pick up", "pickup", "drop off", "store",
+             "ups", "post office", "pharmacy", "appointment",
+             "returns", "grocery", "groceries", "library",
+             "price chopper", "walmart", "target", "errand")
+TOGETHER_WORDS = ("hair", "game", "movie", "walk", "date night")
+
+
+def parse_time(s):
+    """'7:30 PM' -> 19.5 ; '' / unparseable -> None."""
+    if not s:
+        return None
+    m = re.match(r"\s*(\d{1,2})(?::(\d{2}))?\s*([AaPp][Mm])", s)
+    if not m:
+        return None
+    h = int(m.group(1)) % 12
+    if m.group(3).lower() == "pm":
+        h += 12
+    return h + int(m.group(2) or 0) / 60.0
+
+
+def infer(row, dish, menu):
+    """FEED_CONTRACT fallback order. Gets it wrong sometimes —
+    a tag always wins."""
+    label = row.get("label", "")
+    low = label.lower()
+    sub = (row.get("sub") or "").lower()
+    if label in menu or (dish and dish.lower() in low):
+        return "dinner"
+    if "kelsie" in low or "kelsie" in sub \
+            or low.startswith("bra "):
+        return "kelsie"
+    if low.startswith("nick ") or "nick lists" in low:
+        return "nick"
+    if any(k in low for k in OUT_WORDS):
+        return "out"
+    if any(k in low for k in TOGETHER_WORDS):
+        return "together"
+    return "home"
+
+
+def build_items(outline):
+    items, done, crit = [], set(), set()
+    dinner = outline.get("dinner") or {}
+    dish = dinner.get("dish")
+    menu = dinner.get("menu") or []
+    for row in outline.get("schedule") or []:
+        label = (row.get("label") or "").strip()
+        if not label:
+            continue
+        if dish and (label == dish
+                     or label.lower() == "dinner plan"):
+            continue  # the dinner block renders it as the hub
+        cluster = row.get("cluster")
+        if cluster not in D.CLUSTERS:
+            cluster = infer(row, dish, menu)
+        try:
+            imp = float(row.get("imp") or 1.0)
+        except (TypeError, ValueError):
+            imp = 1.0
+        items.append(D._it(
+            label, cluster, imp=imp,
+            sub=(row.get("sub") or None),
+            part_of=row.get("part_of"),
+            link=row.get("link"),
+            time=parse_time(row.get("time", ""))))
+        if row.get("done"):
+            done.add(label)
+        if row.get("crit"):
+            crit.add(label)
+    if dish:
+        serves = dinner.get("serves") or ""
+        sub = ("tonight · for two" if "Nick + Kelsie" in serves
+               else "tonight")
+        items.append(D._it(dish, "dinner", imp=1.08, kind="hub",
+                           sub=sub))
+        for mitem in menu:
+            items.append(D._it(mitem, "dinner", imp=0.90,
+                               kind="mini", part_of=dish))
+    return items, done, crit
+
+
+def _ordinal(day):
+    if 11 <= day % 100 <= 13:
+        return f"{day}th"
+    return f"{day}" + {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+
+
+def main():
+    outline_path = (sys.argv[1] if len(sys.argv) > 1
+                    else "/home/technick/board/day_outline.json")
+    out_path = (sys.argv[2] if len(sys.argv) > 2
+                else "/home/technick/board/droplets/staged.png")
+    now = datetime.now()
+    hour = (float(sys.argv[3]) if len(sys.argv) > 3
+            else now.hour + now.minute / 60.0)
+    with open(outline_path) as f:
+        outline = json.load(f)
+    items, done, crit = build_items(outline)
+
+    weather = "clear"
+    wx_path = os.path.join(os.path.dirname(outline_path),
+                           "wx_cache.json")
+    try:
+        with open(wx_path) as f:
+            wx = json.load(f)
+        weather = D.wx_from_wmo(wx[6])
+    except Exception:
+        pass
+
+    D.DONE_SET = done
+    D.CRIT = crit
+    D.DAY_TITLE = now.strftime("%A")
+    D.DAY_SUB = now.strftime("%B ") + _ordinal(now.day)
+    stack = D.render_stack(hour, items=items, weather=weather)
+    frame = D.stack_frame(hour, 3.0, stack=stack)
+    frame.convert("RGB").save(out_path)
+    print(f"items={len(items)} done={len(done)} crit={len(crit)} "
+          f"weather={weather} hour={hour:.2f} -> {out_path}")
+
+
+if __name__ == "__main__":
+    main()
