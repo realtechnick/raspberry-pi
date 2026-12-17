@@ -247,7 +247,7 @@ static const float heroes[3][5] = {
 static const int dsize_rad[NDSIZES] = {16, 28, 44, 64, 92, 128};
 static cairo_surface_t *dsprites[4][NDSIZES];
 static cairo_surface_t *bead_out, *bead_in;
-#define BEAD_R 14
+#define BEAD_R 18
 
 static void disc_sprites_init(void) {
     for (int t = 0; t < 4; t++) {
@@ -298,10 +298,12 @@ static void disc_sprites_init(void) {
             dsprites[t][i] = s;
         }
     }
-    /* bead sprites (v64, Kelsie: soft yellow, diffuse — no
-     * dark backing, no hard ring): a warm gold radial glow
-     * with a pale core. Inside form is the same light turned
-     * down, for beads crossing a droplet's glass. */
+    /* bead sprites (v64: soft warm gold. v69, Boss: the pale
+     * core matched the line's own core color, so the dots
+     * vanished into the line — now a saturated LEMON yellow,
+     * a different hue from the amber line, opaque at the
+     * center with a deep-gold rim. Inside form is the same
+     * lemon turned down, for beads crossing a droplet. */
     {
         int S = 2 * BEAD_R + 4;
         bead_out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
@@ -310,14 +312,16 @@ static void disc_sprites_init(void) {
         float cx = S / 2.0f, cy = S / 2.0f;
         cairo_pattern_t *g = cairo_pattern_create_radial(
             cx, cy, 0, cx, cy, BEAD_R);
-        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.945,
-                                          0.78, 0.95);
-        cairo_pattern_add_color_stop_rgba(g, 0.45, 1.0, 0.85,
-                                          0.55, 0.55);
-        cairo_pattern_add_color_stop_rgba(g, 0.8, 1.0, 0.78,
-                                          0.38, 0.18);
-        cairo_pattern_add_color_stop_rgba(g, 1.0, 1.0, 0.75,
-                                          0.35, 0.0);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.94,
+                                          0.43, 1.0);
+        cairo_pattern_add_color_stop_rgba(g, 0.40, 1.0, 0.88,
+                                          0.28, 0.95);
+        cairo_pattern_add_color_stop_rgba(g, 0.72, 1.0, 0.78,
+                                          0.12, 0.75);
+        cairo_pattern_add_color_stop_rgba(g, 0.92, 0.96, 0.68,
+                                          0.10, 0.35);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, 0.96, 0.68,
+                                          0.10, 0.0);
         cairo_set_source(c, g);
         cairo_arc(c, cx, cy, BEAD_R, 0, 6.2832f);
         cairo_fill(c);
@@ -330,12 +334,12 @@ static void disc_sprites_init(void) {
         c = cairo_create(bead_in);
         g = cairo_pattern_create_radial(cx, cy, 0, cx, cy,
                                         BEAD_R * 0.85f);
-        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.93,
-                                          0.72, 0.38);
-        cairo_pattern_add_color_stop_rgba(g, 0.6, 1.0, 0.87,
-                                          0.55, 0.16);
-        cairo_pattern_add_color_stop_rgba(g, 1.0, 1.0, 0.8,
-                                          0.4, 0.0);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.94,
+                                          0.43, 0.55);
+        cairo_pattern_add_color_stop_rgba(g, 0.5, 1.0, 0.85,
+                                          0.22, 0.38);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, 0.96, 0.68,
+                                          0.10, 0.0);
         cairo_set_source(c, g);
         cairo_arc(c, cx, cy, BEAD_R * 0.85f, 0, 6.2832f);
         cairo_fill(c);
@@ -478,14 +482,14 @@ static void buffer_draw(struct buffer *b) {
             double a, br;
             if (frac < 0.10) {
                 a = frac / 0.10;
-                br = 10 + 40 * frac;
+                br = 16 + 56 * frac;
             } else if (frac > 0.86) {
                 double q = (frac - 0.86) / 0.14;
                 a = 1 - q;
-                br = 17 * (1 - q) + 6;
+                br = 24 * (1 - q) + 9;
             } else {
                 a = 1.0;
-                br = 14 + 4 * sin(frac * 3.14159265);
+                br = 22 + 5 * sin(frac * 3.14159265);
             }
             if (a <= 0.01)
                 continue;
