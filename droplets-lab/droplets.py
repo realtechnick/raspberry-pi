@@ -1263,6 +1263,16 @@ def draw_pools(img, placed):
         img.alpha_composite(spr, (int(cxp - rad), int(cyp - rad)))
 
 GAP = 30        # droplets NEVER quite touch (Boss, v28)
+
+
+def _gap(a, b):
+    """Separation between two nodes: GAP inside a cluster,
+    double across clusters. The moat is what keeps the groups
+    visually delineated (Boss, v61): with one gap everywhere,
+    a 10-item home cluster relaxed straight into the dinner
+    zone and the groups lost their edges."""
+    return GAP if a["spec"]["cluster"] == b["spec"]["cluster"] \
+        else GAP * 2
 CAPTIONS = {}   # cluster -> (x, y, size); recomputed by _layout()
 
 def _base_radius(spec, density):
@@ -1317,18 +1327,25 @@ def _layout(hour, items):
         if is_ghost:
             R *= 0.92
         # legibility floor: grow the bubble, never shrink the
-        # font below readability
+        # font below readability. The tomorrow ghost gets a
+        # lower floor and a hard cap (v61): it is a quiet
+        # preview, and the old floor grew a long-named ghost
+        # ("Maple chicken meatballs + ravioli") larger than
+        # tonight's hub itself.
+        floor_fs = 44 if is_ghost else 56
+        cap_r = 260 if is_ghost else 350
         sq = choose_squash(scratch, spec["label"], R,
                            spec["sub"])
-        while fit_label(scratch, spec["label"], R, sq)[4] < 56 \
-                and R < 350:
+        while fit_label(scratch, spec["label"], R, sq)[4] \
+                < floor_fs and R < cap_r:
             R += 12
             sq = choose_squash(scratch, spec["label"], R,
                            spec["sub"])
         # if even the tallest squash can't give the lowest
         # glyph its 24 px (dense 3-liners measured -6 px at
         # the cap), grow the droplet itself until it can
-        while R < 380 and _bottom_margin(
+        cap_r2 = 300 if is_ghost else 380
+        while R < cap_r2 and _bottom_margin(
                 scratch, spec["label"], R, sq, spec["sub"]) < 24:
             R += 12
             sq = choose_squash(scratch, spec["label"], R,
@@ -1357,6 +1374,24 @@ def _layout(hour, items):
                         nd["spec"]["sub"])
         nd["mass"] = nd["R"] * (3.0 if nd["spec"]["kind"] == "hub"
                                 else 1.0)
+    # tomorrow's ghost (v61, Boss): it must read as LATER and
+    # LESSER than tonight — capped at 0.78x the hub and parked
+    # on the hub's right (time flows left to right) via the
+    # ring machinery at angle 0 with extra distance. The ring
+    # link is node-level (ring_of), NOT spec part_of, so no
+    # thread ever flows from tomorrow into tonight.
+    _hub = next((nd for nd in nodes
+                 if nd["spec"]["kind"] == "hub"), None)
+    if _hub is not None:
+        for nd in nodes:
+            if nd["spec"]["kind"] == "tomorrow":
+                cap = 0.78 * _hub["R"]
+                if nd["R"] > cap:
+                    nd["R"] = cap
+                    nd["squash"] = choose_squash(
+                        scratch, nd["spec"]["label"], nd["R"],
+                        nd["spec"]["sub"])
+                nd["ring_of"] = _hub["spec"]["label"]
     # anchors: a present cluster leans toward an empty same-row
     # slot, so the day spreads into freed space without losing
     # its geography
@@ -1365,11 +1400,22 @@ def _layout(hour, items):
     for row in ROWS:
         for key in row:
             ax, ay = CLUSTERS[key]["anchor"]
+            bx, by = ax, ay
             for other in row:
                 if other != key and other not in present:
                     ox, oy = CLUSTERS[other]["anchor"]
                     ax += (ox - ax) * 0.38
                     ay += (oy - ay) * 0.38
+            # v61: the lean is capped at 300 px — uncapped, an
+            # empty OUT dragged the dinner anchor ~860 px left
+            # into the home cluster (Boss: "dinner is smashed
+            # into the home area, everything shifted left").
+            # A cluster may lean toward freed space; it may
+            # not move house.
+            dl = math.hypot(ax - bx, ay - by)
+            if dl > 300:
+                ax = bx + (ax - bx) * 300 / dl
+                ay = by + (ay - by) * 300 / dl
             anchors[key] = (ax, ay)
     by_cl = {}
     for nd in nodes:
@@ -1380,7 +1426,7 @@ def _layout(hour, items):
             zlib.crc32(nd["spec"]["label"].encode())))
         ax, ay = anchors[key]
         for k, nd in enumerate(group):
-            if nd["spec"]["part_of"]:
+            if nd["spec"]["part_of"] or nd.get("ring_of"):
                 nd["x"], nd["y"] = ax, ay   # ringed below
             elif k == 0:
                 nd["x"], nd["y"] = ax, ay
@@ -1391,10 +1437,14 @@ def _layout(hour, items):
                 nd["y"] = ay + rad * math.sin(ang) * 0.82
     hubs = {nd["spec"]["label"]: nd for nd in nodes
             if nd["spec"]["kind"] == "hub"}
-    minis = [nd for nd in nodes if nd["spec"]["part_of"]]
+    minis = [nd for nd in nodes
+             if nd["spec"]["part_of"] or nd.get("ring_of")]
     ring_ang, seen = {}, {}
     for nd in minis:
-        h = nd["spec"]["part_of"]
+        h = nd["spec"]["part_of"] or nd.get("ring_of")
+        if nd["spec"]["kind"] == "tomorrow":
+            ring_ang[id(nd)] = 0
+            continue
         idx = seen.get(h, 0)
         seen[h] = idx + 1
         # sides and below first — a mini above the hub crowds
@@ -1402,11 +1452,13 @@ def _layout(hour, items):
         ring_ang[id(nd)] = [125, 55, 180, -125, 90, -55][idx % 6]
 
     def ring_point(nd):
-        h = hubs[nd["spec"]["part_of"]]
+        tgt = nd["spec"]["part_of"] or nd.get("ring_of")
+        h = hubs[tgt]
         a = math.radians(ring_ang[id(nd)])
-        rr = h["R"] + nd["R"] + GAP + 8
+        rr = h["R"] + nd["R"] + GAP \
+            + (44 if nd["spec"]["kind"] == "tomorrow" else 8)
         sibs = [m for m in minis
-                if m["spec"]["part_of"] == nd["spec"]["part_of"]]
+                if (m["spec"]["part_of"] or m.get("ring_of")) == tgt]
         if len(sibs) > 1:
             # the ring must also fit the minis NEXT to each
             # other: with tight angle pairs (~35 deg) the chord
@@ -1424,7 +1476,8 @@ def _layout(hour, items):
         return (h["x"] + rr * math.cos(a),
                 h["y"] + rr * math.sin(a) * h["squash"])
 
-    free = [nd for nd in nodes if not nd["spec"]["part_of"]]
+    free = [nd for nd in nodes
+            if not (nd["spec"]["part_of"] or nd.get("ring_of"))]
     alln = free + minis
     # two phases: springs shape the layout first, then a
     # separation-only phase lets the no-touch rule WIN — with the
@@ -1440,7 +1493,7 @@ def _layout(hour, items):
                     dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                     d = math.hypot(dx, dy) or 0.01
                     need = _reff(a, dx / d, dy / d) \
-                        + _reff(b, dx / d, dy / d) + GAP
+                        + _reff(b, dx / d, dy / d) + _gap(a, b)
                     if d < need:
                         push = (need - d) * 0.5
                         ux, uy = dx / d, dy / d
@@ -1481,7 +1534,7 @@ def _layout(hour, items):
                     dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                     d = math.hypot(dx, dy) or 0.01
                     need = _reff(a, dx / d, dy / d) \
-                        + _reff(b, dx / d, dy / d) + GAP
+                        + _reff(b, dx / d, dy / d) + _gap(a, b)
                     if d < need:
                         push = (need - d) * 0.5
                         ux, uy = dx / d, dy / d
@@ -1535,7 +1588,7 @@ def _layout(hour, items):
                     _ux = (b["x"] - a["x"]) / d if d else 1.0
                     _uy = (b["y"] - a["y"]) / d if d else 0.0
                     if d < (_reff(a, _ux, _uy)
-                            + _reff(b, _ux, _uy)) * nk + GAP:
+                            + _reff(b, _ux, _uy)) * nk + _gap(a, b):
                         ok = False
                         break
                 if not ok:
@@ -1568,7 +1621,7 @@ def _layout(hour, items):
                 dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                 d = math.hypot(dx, dy) or 0.01
                 ux, uy = dx / d, dy / d
-                need = _reff(a, ux, uy) + _reff(b, ux, uy) + GAP
+                need = _reff(a, ux, uy) + _reff(b, ux, uy) + _gap(a, b)
                 if d < need:
                     push = (need - d) * 0.5
                     wa = b["mass"] / (a["mass"] + b["mass"])
