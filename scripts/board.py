@@ -1685,6 +1685,42 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         tv_feed.render_now().save(OUT)
         return OUT
 
+    # ---------- DROPLETS PAGE (full-page takeover) ----------
+    if page == "droplets":
+        import shutil
+        import subprocess
+        ddir = os.path.join(HOME, "board", "droplets")
+        cache = os.path.join(ddir, "frame_cache.png")
+        stamp = os.path.join(ddir, "frame_cache.stamp")
+        key = ""
+        try:
+            key = "%d|%d|%s" % (
+                int(os.path.getmtime(
+                    os.path.join(HOME, "board", "day_outline.json"))),
+                int(os.path.getmtime(
+                    os.path.join(HOME, "board", "wx_cache.json"))),
+                time.strftime("%Y%m%d%H%M"))
+        except Exception:
+            pass
+        hit = False
+        try:
+            hit = (open(stamp).read() == key
+                   and os.path.exists(cache))
+        except Exception:
+            pass
+        if not hit:
+            subprocess.run(
+                [sys.executable,
+                 os.path.join(ddir, "droplets_feed.py"),
+                 os.path.join(HOME, "board", "day_outline.json"),
+                 cache], check=True)
+            try:
+                open(stamp, "w").write(key)
+            except Exception:
+                pass
+        shutil.copyfile(cache, OUT)
+        return OUT
+
     # ---------- INVENTORY PAGE (full-page takeover) ----------
     if page == "inventory":
         inv = inventory_data()
