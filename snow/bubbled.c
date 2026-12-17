@@ -1,0 +1,776 @@
+/* bubbled — the droplets board's animated middle layer.
+ *
+ * A transparent zwlr_layer_shell_v1 surface on the BOTTOM
+ * layer: above the swaybg background (bg.png), below glassd's
+ * glass (fg.png, TOP layer). Two jobs, both Boss's design:
+ *   1. the underlay — soft luminous discs drifting and rising
+ *      behind the droplets, showing through their glass;
+ *   2. thread beads — three beads per connector thread riding
+ *      the polylines board.py exports to threads.json, swelling
+ *      as they travel, softening inside a droplet, absorbed at
+ *      the parent.
+ * Motion parameters mirror droplets.py's underlay_layer /
+ * thread_beads_layer (the lab previews Boss approved). The
+ * daemon re-reads threads.json when it changes (every board
+ * render, ~1/min) and never needs to know the layout.
+ *
+ * Buffer is 1920x1080 with a viewporter destination at the
+ * output's logical size — the snowd trick; coordinates in
+ * threads.json are 3840x2160 space and scale by 0.5 here.
+ * Frame callbacks pace at the output refresh; the watchdog /
+ * surface-recreation hardening is snowd's, adopted wholesale.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <math.h>
+#include <time.h>
+#include <unistd.h>
+#include <poll.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <wayland-client.h>
+#include <cairo/cairo.h>
+
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
+
+#define BW 1920
+#define BH 1080
+#define NBUF 2
+#define MAX_THREADS 24
+#define MAX_PTS 160
+#define MAX_BLOBS 48
+#define NDISCS 17
+#define TRAVEL 7.0
+
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct zwlr_layer_shell_v1 *layer_shell;
+static struct wp_viewporter *viewporter;
+static struct wp_viewport *viewport;
+static struct wl_surface *surface;
+static struct zwlr_layer_surface_v1 *layer_surface;
+static bool configured;
+static double elapsed;
+
+/* ---------------- threads.json data ---------------- */
+struct thread {
+    int n;
+    float x[MAX_PTS], y[MAX_PTS];
+};
+static struct thread threads[MAX_THREADS];
+static int nthreads;
+static float blobs[MAX_BLOBS][4]; /* cx, cy, R, squash (4K) */
+static int nblobs;
+static double dk_now = 0.0;
+static time_t threads_mtime;
+
+static char *home_path(const char *rel) {
+    static char buf[512];
+    snprintf(buf, sizeof(buf), "%s/%s", getenv("HOME"), rel);
+    return buf;
+}
+
+/* tiny scanner for our own JSON shape: numbers in order */
+static const char *next_num(const char *p, double *out) {
+    while (*p && !((*p >= '0' && *p <= '9') || *p == '-'))
+        p++;
+    if (!*p)
+        return NULL;
+    char *end;
+    *out = strtod(p, &end);
+    return end;
+}
+
+static void load_threads(void) {
+    const char *path = home_path("board/droplets/threads.json");
+    struct stat st;
+    if (stat(path, &st) != 0)
+        return;
+    if (st.st_mtime == threads_mtime && nthreads >= 0
+        && threads_mtime != 0)
+        return;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    static char buf[1 << 20];
+    size_t len = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[len] = 0;
+    threads_mtime = st.st_mtime;
+
+    /* threads: sequence of "pts": [[x,y],...] groups. Each
+     * array is isolated by bracket matching, then its numbers
+     * are read pairwise — no guessing at pair boundaries. */
+    nthreads = 0;
+    const char *p = strstr(buf, "\"threads\"");
+    const char *blobs_at = strstr(buf, "\"blobs\"");
+    if (p) {
+        while (nthreads < MAX_THREADS) {
+            const char *pp = strstr(p, "\"pts\"");
+            if (!pp || (blobs_at && pp > blobs_at))
+                break;
+            pp = strchr(pp, '[');
+            if (!pp)
+                break;
+            int depth = 0;
+            const char *end = pp;
+            for (; *end; end++) {
+                if (*end == '[')
+                    depth++;
+                else if (*end == ']' && --depth == 0)
+                    break;
+            }
+            struct thread *t = &threads[nthreads];
+            t->n = 0;
+            const char *q = pp;
+            while (q < end && t->n < MAX_PTS) {
+                double x, y;
+                const char *q1 = next_num(q, &x);
+                if (!q1 || q1 > end)
+                    break;
+                const char *q2 = next_num(q1, &y);
+                if (!q2 || q2 > end)
+                    break;
+                t->x[t->n] = (float)x;
+                t->y[t->n] = (float)y;
+                t->n++;
+                q = q2;
+            }
+            if (t->n >= 2)
+                nthreads++;
+            p = end;
+        }
+    }
+    /* blobs: [[x, y, R, squash], ...] — same treatment */
+    nblobs = 0;
+    if (blobs_at) {
+        const char *start = strchr(blobs_at, '[');
+        if (start) {
+            int depth = 0;
+            const char *end = start;
+            for (; *end; end++) {
+                if (*end == '[')
+                    depth++;
+                else if (*end == ']' && --depth == 0)
+                    break;
+            }
+            const char *q = start;
+            while (q < end && nblobs < MAX_BLOBS) {
+                double v[4];
+                const char *qq = q;
+                int ok = 1;
+                for (int i = 0; i < 4; i++) {
+                    qq = next_num(qq, &v[i]);
+                    if (!qq || qq > end) {
+                        ok = 0;
+                        break;
+                    }
+                }
+                if (!ok)
+                    break;
+                for (int i = 0; i < 4; i++)
+                    blobs[nblobs][i] = (float)v[i];
+                nblobs++;
+                q = qq;
+            }
+        }
+    }
+    const char *dkp = strstr(buf, "\"dk\"");
+    if (dkp) {
+        double v;
+        if (next_num(dkp + 4, &v))
+            dk_now = v;
+    }
+    fprintf(stderr, "bubbled: threads.json: %d threads, "
+            "%d blobs, dk %.2f\n", nthreads, nblobs, dk_now);
+}
+
+static bool inside_blob(float x, float y) {
+    for (int i = 0; i < nblobs; i++) {
+        float dx = (x - blobs[i][0]) / blobs[i][2];
+        float dy = (y - blobs[i][1]) / (blobs[i][2] * blobs[i][3]);
+        if (dx * dx + dy * dy <= 1.0f)
+            return true;
+    }
+    return false;
+}
+
+/* ---------------- underlay discs ---------------- */
+struct disc {
+    float br, bx0, base_y, rate, speed, sway_a, sway_f, phase;
+    float strength;
+    int tint;
+};
+static struct disc discs[NDISCS];
+static const float tint_rgb[4][3] = {
+    {1.0f, 1.0f, 1.0f}, {0.824f, 0.922f, 1.0f},
+    {1.0f, 0.941f, 0.863f}, {0.882f, 0.980f, 0.922f},
+};
+static float frand(float lo, float hi) {
+    return lo + (hi - lo) * (rand() / (float)RAND_MAX);
+}
+static void discs_init(void) {
+    srand(31);
+    for (int i = 0; i < NDISCS; i++) {
+        struct disc *d = &discs[i];
+        d->br = frand(26, 130);
+        d->bx0 = frand(0, 3840);
+        d->rate = frand(14, 42);
+        d->base_y = frand(0, 2560);
+        d->phase = frand(0, 6.2832f);
+        d->tint = (int)frand(0, 3.999f);
+        d->speed = frand(8, 45);
+        d->sway_a = frand(10, 34);
+        d->sway_f = frand(0.3f, 0.8f);
+        d->strength = frand(0.6f, 1.15f);
+    }
+}
+/* hero bubbles: deliberate tracks, wrapped so they keep
+ * passing under the glass forever */
+static const float heroes[3][5] = {
+    {2430, 1270, 56, -40, 95},
+    {660, 2080, 48, -27, 80},
+    {1680, 1180, 44, -42, 64},
+};
+
+/* disc sprites: sizes x tints, rendered once. A sprite is a
+ * soft luminous disc: gentle radial falloff, a brighter rim
+ * ring, a top glow wash — the Python layer's disc, pre-blurred
+ * by construction. */
+#define NDSIZES 6
+static const int dsize_rad[NDSIZES] = {16, 28, 44, 64, 92, 128};
+static cairo_surface_t *dsprites[4][NDSIZES];
+static cairo_surface_t *bead_out, *bead_in;
+#define BEAD_R 14
+
+static void disc_sprites_init(void) {
+    for (int t = 0; t < 4; t++) {
+        for (int i = 0; i < NDSIZES; i++) {
+            int R = dsize_rad[i], S = 2 * R + 4;
+            cairo_surface_t *s = cairo_image_surface_create(
+                CAIRO_FORMAT_ARGB32, S, S);
+            cairo_t *c = cairo_create(s);
+            float cx = S / 2.0f, cy = S / 2.0f;
+            cairo_pattern_t *g = cairo_pattern_create_radial(
+                cx, cy, R * 0.1, cx, cy, R);
+            cairo_pattern_add_color_stop_rgba(
+                g, 0.0, tint_rgb[t][0], tint_rgb[t][1],
+                tint_rgb[t][2], 0.16);
+            cairo_pattern_add_color_stop_rgba(
+                g, 0.75, tint_rgb[t][0], tint_rgb[t][1],
+                tint_rgb[t][2], 0.13);
+            cairo_pattern_add_color_stop_rgba(
+                g, 0.97, tint_rgb[t][0], tint_rgb[t][1],
+                tint_rgb[t][2], 0.05);
+            cairo_pattern_add_color_stop_rgba(
+                g, 1.0, tint_rgb[t][0], tint_rgb[t][1],
+                tint_rgb[t][2], 0.0);
+            cairo_set_source(c, g);
+            cairo_arc(c, cx, cy, R, 0, 6.2832f);
+            cairo_fill(c);
+            cairo_pattern_destroy(g);
+            /* rim of light */
+            cairo_set_source_rgba(c, 1, 1, 1, 0.55);
+            cairo_set_line_width(c, 2.2);
+            cairo_arc(c, cx, cy, R * 0.965, 0, 6.2832f);
+            cairo_stroke(c);
+            /* top glow wash */
+            cairo_pattern_t *g2 = cairo_pattern_create_radial(
+                cx, cy - R * 0.55f, 2, cx, cy - R * 0.55f,
+                R * 0.62f);
+            cairo_pattern_add_color_stop_rgba(g2, 0, 1, 1, 1,
+                                              0.30);
+            cairo_pattern_add_color_stop_rgba(g2, 1, 1, 1, 1,
+                                              0.0);
+            cairo_set_source(c, g2);
+            cairo_arc(c, cx, cy - R * 0.55f, R * 0.62f, 0,
+                      6.2832f);
+            cairo_fill(c);
+            cairo_pattern_destroy(g2);
+            cairo_destroy(c);
+            cairo_surface_flush(s);
+            dsprites[t][i] = s;
+        }
+    }
+    /* bead sprites: outside form = dark backing + bright core
+     * + ring (thread_beads_layer); inside form = soft white */
+    {
+        int S = 2 * BEAD_R + 4;
+        bead_out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                              S, S);
+        cairo_t *c = cairo_create(bead_out);
+        float cx = S / 2.0f, cy = S / 2.0f;
+        cairo_set_source_rgba(c, 16 / 255.0, 60 / 255.0,
+                              84 / 255.0, 80 / 255.0);
+        cairo_arc(c, cx, cy, BEAD_R, 0, 6.2832f);
+        cairo_fill(c);
+        cairo_set_source_rgba(c, 1, 1, 1, 64 / 255.0);
+        cairo_arc(c, cx, cy, BEAD_R * 0.78f, 0, 6.2832f);
+        cairo_fill(c);
+        cairo_set_source_rgba(c, 1, 1, 1, 185 / 255.0);
+        cairo_set_line_width(c, 2.0);
+        cairo_arc(c, cx, cy, BEAD_R * 0.78f, 0, 6.2832f);
+        cairo_stroke(c);
+        cairo_destroy(c);
+        cairo_surface_flush(bead_out);
+
+        bead_in = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                             S, S);
+        c = cairo_create(bead_in);
+        cairo_pattern_t *g = cairo_pattern_create_radial(
+            cx, cy, 1, cx, cy, BEAD_R * 0.8f);
+        cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, 0.28);
+        cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0.05);
+        cairo_set_source(c, g);
+        cairo_arc(c, cx, cy, BEAD_R * 0.8f, 0, 6.2832f);
+        cairo_fill(c);
+        cairo_pattern_destroy(g);
+        cairo_set_source_rgba(c, 1, 1, 1, 0.6);
+        cairo_set_line_width(c, 1.6);
+        cairo_arc(c, cx, cy, BEAD_R * 0.8f, 0, 6.2832f);
+        cairo_stroke(c);
+        cairo_destroy(c);
+        cairo_surface_flush(bead_in);
+    }
+}
+
+static int dsprite_for(float r) {
+    for (int i = 0; i < NDSIZES; i++)
+        if (dsize_rad[i] >= r)
+            return i;
+    return NDSIZES - 1;
+}
+
+static void blit(cairo_t *cr, cairo_surface_t *spr, float cx,
+                 float cy, float target_r, float alpha) {
+    int sr = cairo_image_surface_get_width(spr) / 2;
+    double sc = target_r / sr;
+    cairo_save(cr);
+    cairo_translate(cr, cx - target_r, cy - target_r);
+    cairo_scale(cr, sc, sc);
+    cairo_set_source_surface(cr, spr, 0, 0);
+    cairo_paint_with_alpha(cr, alpha);
+    cairo_restore(cr);
+}
+
+/* ---------------- buffers ---------------- */
+struct buffer {
+    struct wl_buffer *wlbuf;
+    uint8_t *px;
+    cairo_surface_t *cs;
+    cairo_t *cr;
+    bool busy, init;
+};
+static struct buffer bufs[NBUF];
+static int b_seq;
+
+static void buffer_release(void *data, struct wl_buffer *wlbuf) {
+    (void)wlbuf;
+    ((struct buffer *)data)->busy = false;
+}
+static const struct wl_buffer_listener buffer_listener = {
+    .release = buffer_release,
+};
+
+static void buffer_init(struct buffer *b) {
+    int stride = BW * 4;
+    int size = stride * BH;
+    char name[64];
+    snprintf(name, sizeof(name), "/bubbled-%d-%d", getpid(),
+             b_seq++);
+    int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (fd >= 0)
+        shm_unlink(name);
+    if (fd < 0 || ftruncate(fd, size) < 0) {
+        perror("shm_open");
+        exit(1);
+    }
+    uint8_t *px = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                       MAP_SHARED, fd, 0);
+    if (px == MAP_FAILED) {
+        perror("mmap");
+        exit(1);
+    }
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+    b->wlbuf = wl_shm_pool_create_buffer(pool, 0, BW, BH, stride,
+                                         WL_SHM_FORMAT_ARGB8888);
+    wl_buffer_add_listener(b->wlbuf, &buffer_listener, b);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    b->px = px;
+    b->cs = cairo_image_surface_create_for_data(
+        px, CAIRO_FORMAT_ARGB32, BW, BH, stride);
+    b->cr = cairo_create(b->cs);
+}
+
+static double hour_now(void) {
+    time_t t = time(NULL);
+    struct tm tmv;
+    localtime_r(&t, &tmv);
+    return tmv.tm_hour + tmv.tm_min / 60.0 + tmv.tm_sec / 3600.0;
+}
+
+static void buffer_draw(struct buffer *b) {
+    memset(b->px, 0, (size_t)BW * BH * 4);
+    cairo_t *cr = b->cr;
+    double fade = 1.0 - 0.30 * dk_now;
+    double hr = hour_now();
+    /* underlay discs (4K model space -> buffer space x0.5) */
+    for (int i = 0; i < NDISCS; i++) {
+        struct disc *d = &discs[i];
+        double by = fmod(d->base_y - hr * d->rate
+                         - elapsed * d->speed, 2560.0);
+        if (by < 0)
+            by += 2560.0;
+        by -= 200;
+        double bx = d->bx0 + sin(elapsed * d->sway_f + d->phase)
+                    * d->sway_a;
+        float r = d->br * 0.5f;
+        int si = dsprite_for(r);
+        float alpha = (float)(d->strength * fade);
+        if (alpha > 1.0f)
+            alpha = 1.0f;
+        blit(cr, dsprites[d->tint][si], (float)(bx * 0.5),
+             (float)(by * 0.5), (float)dsize_rad[si], alpha);
+    }
+    for (int i = 0; i < 3; i++) {
+        double x = heroes[i][0] + heroes[i][2] * elapsed;
+        double y = heroes[i][1] + heroes[i][3] * elapsed;
+        double br = heroes[i][4];
+        double span_x = 3840 + 2 * br, span_y = 2160 + 2 * br;
+        x = fmod(x + br, span_x);
+        if (x < 0)
+            x += span_x;
+        x -= br;
+        y = fmod(y + br, span_y);
+        if (y < 0)
+            y += span_y;
+        y -= br;
+        int si = dsprite_for((float)(br * 0.5));
+        blit(cr, dsprites[0][si], (float)(x * 0.5),
+             (float)(y * 0.5), (float)dsize_rad[si],
+             (float)(1.0 * fade));
+    }
+    /* thread beads */
+    for (int ti = 0; ti < nthreads; ti++) {
+        struct thread *t = &threads[ti];
+        int n = t->n - 1;
+        for (int k = 0; k < 3; k++) {
+            double frac = fmod(elapsed / TRAVEL + k / 3.0, 1.0);
+            double pos = frac * n;
+            int i0 = (int)pos;
+            if (i0 >= n)
+                i0 = n - 1;
+            double fr = pos - i0;
+            double x = t->x[i0] + (t->x[i0 + 1] - t->x[i0]) * fr;
+            double y = t->y[i0] + (t->y[i0 + 1] - t->y[i0]) * fr;
+            double a, br;
+            if (frac < 0.10) {
+                a = frac / 0.10;
+                br = 7 + 30 * frac;
+            } else if (frac > 0.86) {
+                double q = (frac - 0.86) / 0.14;
+                a = 1 - q;
+                br = 13 * (1 - q) + 4;
+            } else {
+                a = 1.0;
+                br = 10 + 3 * sin(frac * 3.14159265);
+            }
+            if (a <= 0.01)
+                continue;
+            bool in = inside_blob((float)x, (float)y);
+            blit(cr, in ? bead_in : bead_out, (float)(x * 0.5),
+                 (float)(y * 0.5), (float)(br * 0.5 + 2),
+                 (float)a);
+        }
+    }
+    cairo_surface_flush(b->cs);
+    wl_surface_damage_buffer(surface, 0, 0, BW, BH);
+}
+
+/* ---------------- frame loop (snowd's, adopted) ---------------- */
+static uint32_t last_ms;
+static uint32_t last_frame_wall;
+static int cur_gen;
+static volatile int surface_closed;
+static int stall_rearms;
+static uint32_t surface_created_wall;
+static uint32_t recreate_after;
+static uint32_t wall_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+static int frame_count;
+static uint32_t fps_start_ms;
+static double draw_ms_total;
+static int draw_ms_count, skip_count;
+
+static void draw_frame(void);
+
+static void frame_done(void *data, struct wl_callback *cb,
+                       uint32_t ms) {
+    wl_callback_destroy(cb);
+    last_frame_wall = wall_now_ms();
+    if ((int)(intptr_t)data != cur_gen)
+        return;
+    stall_rearms = 0;
+    float dt = last_ms ? (ms - last_ms) / 1000.0f : 0.033f;
+    if (dt > 0.1f)
+        dt = 0.1f;
+    last_ms = ms;
+    elapsed += dt;
+    frame_count++;
+    if (ms - fps_start_ms >= 5000 && fps_start_ms) {
+        fprintf(stderr, "bubbled: %.1f fps, draw %.1f ms, "
+                "skips %d\n",
+                frame_count * 1000.0 / (ms - fps_start_ms),
+                draw_ms_count ? draw_ms_total / draw_ms_count : 0,
+                skip_count);
+        frame_count = 0;
+        draw_ms_total = 0;
+        draw_ms_count = 0;
+        skip_count = 0;
+        fps_start_ms = ms;
+    }
+    if (!fps_start_ms)
+        fps_start_ms = ms;
+    draw_frame();
+}
+static const struct wl_callback_listener frame_listener = {
+    .done = frame_done,
+};
+
+static void draw_frame(void) {
+    struct buffer *b = NULL;
+    for (int i = 0; i < NBUF; i++)
+        if (!bufs[i].busy) {
+            b = &bufs[i];
+            break;
+        }
+    if (!b) {
+        skip_count++;
+        return;
+    }
+    if (!b->wlbuf)
+        buffer_init(b);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    buffer_draw(b);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    draw_ms_total += (t1.tv_sec - t0.tv_sec) * 1000.0
+                     + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    draw_ms_count++;
+    b->busy = true;
+    wl_surface_attach(surface, b->wlbuf, 0, 0);
+    struct wl_callback *cb = wl_surface_frame(surface);
+    wl_callback_add_listener(cb, &frame_listener,
+                             (void *)(intptr_t)cur_gen);
+    wl_surface_commit(surface);
+}
+
+static void layer_configure(void *data,
+                            struct zwlr_layer_surface_v1 *ls,
+                            uint32_t serial, uint32_t w,
+                            uint32_t h) {
+    (void)data;
+    (void)ls;
+    (void)w;
+    (void)h;
+    zwlr_layer_surface_v1_ack_configure(layer_surface, serial);
+    if (!configured) {
+        configured = true;
+        last_frame_wall = wall_now_ms();
+        stall_rearms = 0;
+        fprintf(stderr, "bubbled: configured\n");
+        draw_frame();
+    }
+}
+static void layer_closed(void *data,
+                         struct zwlr_layer_surface_v1 *ls) {
+    (void)data;
+    (void)ls;
+    surface_closed = 1;
+}
+static const struct zwlr_layer_surface_v1_listener layer_listener = {
+    .configure = layer_configure,
+    .closed = layer_closed,
+};
+
+static void destroy_surface(void) {
+    if (layer_surface)
+        zwlr_layer_surface_v1_destroy(layer_surface);
+    layer_surface = NULL;
+    if (viewport)
+        wp_viewport_destroy(viewport);
+    viewport = NULL;
+    if (surface)
+        wl_surface_destroy(surface);
+    surface = NULL;
+    configured = false;
+    cur_gen++;
+    for (int i = 0; i < NBUF; i++)
+        bufs[i].busy = false;
+}
+
+static int surf_w = 3840, surf_h = 2160;
+static int perf_on(void) {
+    char path[256], buf[64] = "";
+    snprintf(path, sizeof(path), "%s/board/perf_mode",
+             getenv("HOME"));
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fgets(buf, sizeof(buf), f) == NULL)
+            buf[0] = 0;
+        fclose(f);
+    }
+    return strncmp(buf, "1080p", 5) == 0;
+}
+
+static void create_surface(void) {
+    surface = wl_compositor_create_surface(compositor);
+    viewport = wp_viewporter_get_viewport(viewporter, surface);
+    wp_viewport_set_destination(viewport, surf_w, surf_h);
+    layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+        layer_shell, surface, NULL,
+        ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "bubbled");
+    zwlr_layer_surface_v1_add_listener(layer_surface,
+                                       &layer_listener, NULL);
+    zwlr_layer_surface_v1_set_anchor(
+        layer_surface,
+        ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 0);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(
+        layer_surface,
+        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    zwlr_layer_surface_v1_set_size(layer_surface, surf_w,
+                                   surf_h);
+    wl_surface_commit(surface);
+    surface_created_wall = wall_now_ms();
+}
+
+static void registry_global(void *data, struct wl_registry *reg,
+                            uint32_t name, const char *iface,
+                            uint32_t version) {
+    (void)data;
+    (void)version;
+    if (strcmp(iface, wl_compositor_interface.name) == 0)
+        compositor = wl_registry_bind(reg, name,
+                                      &wl_compositor_interface, 4);
+    else if (strcmp(iface, wl_shm_interface.name) == 0)
+        shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+    else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0)
+        layer_shell = wl_registry_bind(
+            reg, name, &zwlr_layer_shell_v1_interface, 1);
+    else if (strcmp(iface, wp_viewporter_interface.name) == 0)
+        viewporter = wl_registry_bind(reg, name,
+                                      &wp_viewporter_interface, 1);
+}
+static void registry_remove(void *data, struct wl_registry *reg,
+                            uint32_t name) {
+    (void)data;
+    (void)reg;
+    (void)name;
+}
+static const struct wl_registry_listener registry_listener = {
+    .global = registry_global,
+    .global_remove = registry_remove,
+};
+
+int main(void) {
+    /* page gate: bubbled belongs to the droplets page only */
+    {
+        char path[256], buf[64] = "";
+        snprintf(path, sizeof(path), "%s/board/page_override",
+                 getenv("HOME"));
+        FILE *f = fopen(path, "r");
+        if (f) {
+            if (fgets(buf, sizeof(buf), f) == NULL)
+                buf[0] = 0;
+            fclose(f);
+        }
+        if (strncmp(buf, "droplets", 8) != 0)
+            return 0;
+    }
+    if (perf_on()) {
+        surf_w = 1920;
+        surf_h = 1080;
+    }
+    discs_init();
+    disc_sprites_init();
+    load_threads();
+
+    struct wl_display *display = wl_display_connect(NULL);
+    if (!display) {
+        fprintf(stderr, "bubbled: cannot connect to wayland\n");
+        return 1;
+    }
+    struct wl_registry *reg = wl_display_get_registry(display);
+    wl_registry_add_listener(reg, &registry_listener, NULL);
+    wl_display_roundtrip(display);
+    if (!compositor || !shm || !layer_shell || !viewporter) {
+        fprintf(stderr, "bubbled: missing globals\n");
+        return 1;
+    }
+    create_surface();
+
+    uint32_t last_poll = 0;
+    for (;;) {
+        while (wl_display_prepare_read(display) != 0)
+            wl_display_dispatch_pending(display);
+        wl_display_flush(display);
+        struct pollfd pfd = {.fd = wl_display_get_fd(display),
+                             .events = POLLIN};
+        int r = poll(&pfd, 1, 250);
+        if (r > 0 && (pfd.revents & POLLIN))
+            wl_display_read_events(display);
+        else
+            wl_display_cancel_read(display);
+        if (wl_display_dispatch_pending(display) < 0)
+            break;
+        if (wall_now_ms() - last_poll > 1000) {
+            last_poll = wall_now_ms();
+            load_threads();
+        }
+        if (surface_closed) {
+            destroy_surface();
+            surface_closed = 0;
+            recreate_after = wall_now_ms() + 2000;
+        }
+        if (!surface && wall_now_ms() >= recreate_after)
+            create_surface();
+        if (surface && !configured
+            && wall_now_ms() - surface_created_wall > 5000) {
+            fprintf(stderr, "bubbled: never configured, "
+                            "recreating\n");
+            surface_closed = 1;
+            continue;
+        }
+        if (configured
+            && wall_now_ms() - last_frame_wall > 2000) {
+            if (stall_rearms >= 1) {
+                fprintf(stderr, "bubbled: surface presumed "
+                                "orphaned, recreating\n");
+                stall_rearms = 0;
+                surface_closed = 1;
+                continue;
+            }
+            fprintf(stderr, "bubbled: frame chain stalled, "
+                            "re-arming\n");
+            stall_rearms++;
+            cur_gen++;
+            last_frame_wall = wall_now_ms();
+            draw_frame();
+        }
+    }
+    return 0;
+}
