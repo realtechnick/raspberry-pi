@@ -227,20 +227,46 @@ def _sun_times(day):
     dec = lambda d: d.hour + d.minute / 60.0 + d.second / 3600.0
     return dec(sr), dec(ss), dec(noon), max_alt
 
-H_SR, H_SS, H_NOON, MAX_ALT = _sun_times(_date(2026, 12, 15))
+H_SR, H_SS, H_NOON, MAX_ALT = _sun_times(_date.today())
+
+# True-altitude model (v74, Boss, Dec 17): the old curve was
+# a sine fitted between sunrise and sunset by day and a
+# shallow -15 deg sine spread over the whole night — it sank
+# the sun far too slowly after sunset (it claimed -2.5 deg
+# at 5:22 PM on Dec 17 when the real sun stood at -9 deg),
+# so the board sat in sunset orange an hour after dark.
+# Now: declination for TODAY's date, the hour angle anchored
+# exactly on the real sunrise/sunset, altitude from the
+# spherical formula — the steepness is physics, not a fit.
+_N_TODAY = _date.today().timetuple().tm_yday
+_DECL = math.radians(
+    23.45 * math.sin(math.radians(360 * (284 + _N_TODAY) / 365.0)))
+_LAT_R = math.radians(_LAT)
+_COSH0 = ((math.sin(math.radians(-0.583))
+           - math.sin(_LAT_R) * math.sin(_DECL))
+          / (math.cos(_LAT_R) * math.cos(_DECL)))
+_H0 = math.degrees(math.acos(max(-1.0, min(1.0, _COSH0))))
 
 def sun_alt(hour):
-    """Sun altitude in degrees at a decimal hour (Dec 15 curve)."""
-    if H_SR <= hour <= H_SS:
-        return MAX_ALT * math.sin(math.pi * (hour - H_SR)
-                                  / (H_SS - H_SR))
-    span = 24 - H_SS + H_SR
-    q = ((hour - H_SS) if hour > H_SS else (hour + 24 - H_SS)) / span
-    return -15.0 * math.sin(math.pi * q)
+    """Sun altitude in degrees at a decimal hour, today."""
+    h = hour % 24.0
+    if H_SR <= h <= H_SS:
+        H = -_H0 + 2 * _H0 * (h - H_SR) / (H_SS - H_SR)
+    else:
+        if h < H_SR:
+            h += 24.0
+        H = _H0 + (360.0 - 2 * _H0) * (h - H_SS) / (
+            24.0 - H_SS + H_SR)
+    s = (math.sin(_LAT_R) * math.sin(_DECL)
+         + math.cos(_LAT_R) * math.cos(_DECL)
+         * math.cos(math.radians(H)))
+    return math.degrees(math.asin(max(-1.0, min(1.0, s))))
 
 def darkness(hour):
-    """0 = full day, 1 = deep night (smoothstep on altitude)."""
-    t = max(0.0, min(1.0, (3.5 - sun_alt(hour)) / 15.0))
+    """0 = full day, 1 = deep night, keyed to TRUE altitude:
+    twilight's end (-6 deg) reads ~2/3 dark, full night
+    by -11 deg."""
+    t = max(0.0, min(1.0, (2.0 - sun_alt(hour)) / 13.0))
     return t * t * (3 - 2 * t)
 
 def fmt_time(h):
