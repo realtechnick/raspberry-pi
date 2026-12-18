@@ -728,6 +728,9 @@ def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
     # That double-darkened fringe was the "harsh line" around every
     # bubble (proven on a flat-background test bubble: a luminance
     # dip below BOTH interior and background, exactly at the edge).
+    # ghost grey (Maddy flag, 2026-12-17): shared by both paths
+    gcol = mix(color, (146, 150, 156), 0.78) \
+        if (ghost and not done) else color
     if flat:
         # LAYERED MODE (Boss's design, v24): no backdrop to refract —
         # the tile is a transparency layer. The body is the dye color
@@ -735,9 +738,13 @@ def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
         # daemon) shows through by plain compositing. Static
         # transparency instead of dynamic glass — accepted trade,
         # keeps the animated layer cheap.
-        body_a = 42 if (done or ghost) else 89   # 35% opaque (Boss)
+        # ghost (tomorrow) must NOT read as done: done stays
+        # clear/quiet in the cluster colour, a ghost goes
+        # GREY (gcol, above) and fainter still.
+        body_a = 20 if (ghost and not done) else \
+            42 if (done or ghost) else 89   # 35% opaque (Boss)
         body = Image.new("RGBA", (TW, TH),
-                         mix(color, (255, 255, 255), 0.18) + (255,))
+                         mix(gcol, (255, 255, 255), 0.18) + (255,))
         body.putalpha(mask.point(lambda v: v * body_a // 255))
         tile.alpha_composite(body)
     else:
@@ -752,9 +759,10 @@ def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
         #    Reverted. The one backdrop a lerp can't survive is rose
         #    over green — complements — so the TOGETHER cluster's
         #    hill is warm sand, not grass: see background().)
-        dye_amt = 0.10 if (done or ghost) else 0.42
+        dye_amt = 0.05 if (ghost and not done) else \
+            0.10 if (done or ghost) else 0.42
         dye = Image.new("RGBA", (TW, TH),
-                        mix(color, (255, 255, 255), 0.18) + (255,))
+                        mix(gcol, (255, 255, 255), 0.18) + (255,))
         tile = Image.composite(Image.blend(tile, dye, dye_amt),
                                tile, mask)
 
@@ -1002,7 +1010,8 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
                     or sf_size <= 24:
                 break
             sf_size *= 0.92
-    ink = (DONE_NOW + (205,)) if (done or ghost) else (INK_NOW + (255,))
+    ink = (150, 156, 162, 150) if (ghost and not done) else \
+        (DONE_NOW + (205,)) if (done or ghost) else (INK_NOW + (255,))
     y0 = cy - (R * 0.09 if sub else 0) - block_h / 2
     # soft dark shadow under the glyphs (Boss, v41): SN Pro read
     # a little hard on the pale glass — not thinness (it lays
@@ -1042,7 +1051,8 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
         sw_ = d.textlength(sub, font=sf)
         sy = cy - (R * 0.09 if sub else 0) + block_h / 2 + R * 0.055
         d.text((cx - sw_ / 2, sy), sub, font=sf,
-               fill=(DONE_NOW + (185,)) if (done or ghost)
+               fill=(148, 154, 160, 150) if (ghost and not done)
+               else (DONE_NOW + (185,)) if (done or ghost)
                else (SUB_NOW + (230,)))
 
 # ---------------------------------------------------------------- threads
@@ -1427,7 +1437,8 @@ def _layout(hour, items):
                     nd["squash"] = choose_squash(
                         scratch, nd["spec"]["label"], nd["R"],
                         nd["spec"]["sub"])
-                nd["ring_of"] = _hub["spec"]["label"]
+                if nd["spec"]["cluster"] == "dinner":
+                    nd["ring_of"] = _hub["spec"]["label"]
     # anchors: a present cluster leans toward an empty same-row
     # slot, so the day spreads into freed space without losing
     # its geography
@@ -1505,10 +1516,12 @@ def _layout(hour, items):
             deltas = [angs[i + 1] - angs[i]
                       for i in range(len(angs) - 1)]
             deltas.append(angs[0] + 360 - angs[-1])
-            dmin = math.radians(min(deltas))
+            deltas = [d for d in deltas if d > 0]
+            dmin = math.radians(min(deltas)) if deltas else 0.0
             maxR = max(m["R"] for m in sibs)
-            rr = max(rr, (2 * maxR + GAP)
-                     / (2 * math.sin(dmin / 2)))
+            if dmin > 0:
+                rr = max(rr, (2 * maxR + GAP)
+                         / (2 * math.sin(dmin / 2)))
         return (h["x"] + rr * math.cos(a),
                 h["y"] + rr * math.sin(a) * h["squash"])
 
@@ -2209,20 +2222,17 @@ def _cast_shadow_tile(x, y, R, seed, squash, scol):
     return tile, int(tl_x), int(tl_y)
 
 
-def _crit_glow_tile(x, y, R, seed, squash):
-    """Critical status (v72, Boss's final pick from the Dec
-    17 prototypes — he took the rim first, then switched to
-    this): a soft red glow inside the glass. v73 (Boss):
-    the v72 glow floated in the bottom-center — an ellipse
-    placed by formula, blind to the blob's real shape and
-    squash. Now everything is measured off the blob's own
-    outline: the glow is a vertical gradient clipped by the
-    blob's mask, peaking AT the blob's actual bottom edge
-    and falling off over the lower half of its actual
-    height, so the red pools along the inner bottom of
-    every droplet, whatever its size. (The shadow
-    elimination had silently removed the only crit signal —
-    the red shadow; this restores it in the glass.)
+def _status_glow_tile(x, y, R, seed, squash, rgb):
+    """Status glow inside the glass (v72/v73 crit red;
+    v75, Boss: done gets the same treatment in green — one
+    status language, two colors). Everything is measured
+    off the blob's own outline: a vertical gradient clipped
+    by the blob's mask, peaking AT the blob's actual bottom
+    edge and falling off over the lower half of its actual
+    height, so the glow pools along the inner bottom of
+    every droplet, whatever its size. (The v72 first cut
+    placed an ellipse by formula and it floated
+    bottom-center, blind to squash — Boss caught it.)
     Returns (tile, left, top)."""
     from PIL import ImageChops as _IC
     pts = blob_points(x, y, R, seed, squash)
@@ -2249,7 +2259,7 @@ def _crit_glow_tile(x, y, R, seed, squash):
     mask = mask.filter(ImageFilter.GaussianBlur(8))
     alpha = _IC.multiply(grad, mask).filter(
         ImageFilter.GaussianBlur(10))
-    tile = Image.new("RGBA", (tw, th), (240, 70, 48, 255))
+    tile = Image.new("RGBA", (tw, th), rgb + (255,))
     tile.putalpha(alpha)
     return tile, left, top
 
@@ -2292,6 +2302,11 @@ def render_stack(hour, variant="pools", items=None,
     # Dec 17, none landed; the board runs shadowless until
     # a better idea shows up. _cast_shadow_tile stays in
     # the file, unused, as the last attempt.)
+    # STATUS (v75, Boss): no status shadows — done reads as
+    # a GREEN glow pooled inside the droplet's bottom, the
+    # same in-glass language as the red crit glow. (The
+    # green cast shadow restored earlier today for Kelsie
+    # is replaced by this, at Boss's word.)
     import zlib
     for (label, sub, info, x, y, R, is_done, is_ghost,
          squash) in placed:
@@ -2300,7 +2315,12 @@ def render_stack(hour, variant="pools", items=None,
                      done=is_done, ghost=is_ghost, squash=squash,
                      flat=True)
         if label in CRIT and not is_done:
-            tile, tx, ty = _crit_glow_tile(x, y, R, seed, squash)
+            tile, tx, ty = _status_glow_tile(
+                x, y, R, seed, squash, (240, 70, 48))
+            fg.alpha_composite(tile, (tx, ty))
+        elif is_done:
+            tile, tx, ty = _status_glow_tile(
+                x, y, R, seed, squash, (46, 196, 104))
             fg.alpha_composite(tile, (tx, ty))
         bubble_text(fg, x, y, R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
@@ -2355,32 +2375,24 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
         draw_pools(img, placed)
     if weather != "clear":
         img.alpha_composite(weather_layer(hour, t, weather))
-    # all drop shadows as one canvas-wide pass — a shadow drawn
-    # inside a bubble's tile clips at the tile edge. Shadow COLOR is
-    # a status channel (Boss): green = complete, red = critical,
-    # dark = pending.
-    # The shadow layer is PUNCHED OUT under every bubble's footprint:
-    # a bubble's backdrop crop is taken from the live canvas, shadow
-    # included, so an unpunched shadow shows THROUGH the glass as a
-    # dark band hugging the bubble's bottom — the "harsh line" that
-    # survived the v12/v13 rim removals (it was never a stroke).
-    import zlib as _zl
-    from PIL import ImageChops
-    foot = Image.new("L", (W, H), 0)
-    fd = ImageDraw.Draw(foot)
-    for (label, _s, _i, x, y, R, _d, _g, squash) in placed:
-        fd.polygon(blob_points(x, y, R,
-                               _zl.crc32(label.encode()) % 10000,
-                               squash), fill=255)
-    foot = foot.filter(ImageFilter.GaussianBlur(4))
-    # drop shadows: OFF (v68, Boss — see render_stack note)
+    # drop shadows: OFF (v68, Boss — see render_stack note;
+    # the old canvas-wide punched shadow pass that lived here
+    # is gone entirely as of v75 — status lives in the glass
+    # now, not under it)
+    # STATUS (v75, Boss): done = green glow inside the
+    # bottom, same as render_stack; no status shadows.
     import zlib
     for (label, sub, info, x, y, R, is_done, is_ghost, squash) in placed:
         seed = zlib.crc32(label.encode()) % 10000
         glass_bubble(img, x, y, R, info["color"], seed,
                      done=is_done, ghost=is_ghost, squash=squash)
         if label in CRIT and not is_done:
-            tile, tx, ty = _crit_glow_tile(x, y, R, seed, squash)
+            tile, tx, ty = _status_glow_tile(
+                x, y, R, seed, squash, (240, 70, 48))
+            img.alpha_composite(tile, (tx, ty))
+        elif is_done:
+            tile, tx, ty = _status_glow_tile(
+                x, y, R, seed, squash, (46, 196, 104))
             img.alpha_composite(tile, (tx, ty))
         bubble_text(img, x, y, R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
