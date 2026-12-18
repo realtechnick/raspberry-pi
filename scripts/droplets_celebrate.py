@@ -81,31 +81,41 @@ def play():
     log("played good_job.opus — the day completed")
 
 
+def read_state():
+    """(complete, celebrated) — celebrated latches per
+    completion, so a day finished after panel-off still
+    gets its moment when the panel wakes, exactly once."""
+    try:
+        c, d = open(STATE).read().split(",")
+        return int(c), int(d)
+    except Exception:
+        return None, 0
+
+
+def write_state(c, d):
+    with open(STATE, "w") as f:
+        f.write("%d,%d" % (c, d))
+
+
 def main():
-    last = None
-    if os.path.exists(STATE):
-        try:
-            last = int(open(STATE).read().strip())
-        except Exception:
-            last = None
+    last, celebrated = read_state()
     if last is None:
         last = complete_now()
-        with open(STATE, "w") as f:
-            f.write(str(last))
+        celebrated = 0
+        write_state(last, celebrated)
         log("init: complete=%d (armed, no fire on start)"
             % last)
     while True:
         cur = complete_now()
-        if cur != last:
-            with open(STATE, "w") as f:
-                f.write(str(cur))
-            if cur == 1 and last == 0:
-                if gated() or DRY:
-                    play()
-                else:
-                    log("complete flip outside the gates; "
-                        "skipped")
-            last = cur
+        if cur == 0 and (last != 0 or celebrated):
+            last, celebrated = 0, 0
+            write_state(0, 0)
+        elif cur == 1:
+            last = 1
+            if not celebrated and (gated() or DRY):
+                play()
+                celebrated = 1
+                write_state(1, 1)
         time.sleep(10)
 
 
