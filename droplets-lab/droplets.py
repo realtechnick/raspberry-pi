@@ -2457,12 +2457,14 @@ def render_stack(hour, variant="pools", items=None,
         for cl, ps in groups.items():
             ps.sort(key=lambda p: (p[3], p[4]))
             for p1, p2 in zip(ps, ps[1:]):
-                draw_connection(fg, p1, p2, beads=False,
+                draw_connection(fg, (p1[3], p1[4]),
+                                (p2[3], p2[4]), beads=False,
                                 blobs=blobs)
             reps.append(ps[0])
         reps.sort(key=lambda p: (p[3], p[4]))
         for p1, p2 in zip(reps, reps[1:]):
-            draw_connection(fg, p1, p2, beads=False,
+            draw_connection(fg, (p1[3], p1[4]),
+                            (p2[3], p2[4]), beads=False,
                             blobs=blobs)
     # shadows: plain translucent darkening — NO punch-out here.
     # This layer composites over the live underlay, so a shadow
@@ -2561,11 +2563,13 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
         for cl, ps in groups.items():
             ps.sort(key=lambda p: (p[3], p[4]))
             for p1, p2 in zip(ps, ps[1:]):
-                draw_connection(img, p1, p2, blobs=blobs)
+                draw_connection(img, (p1[3], p1[4]),
+                                (p2[3], p2[4]), blobs=blobs)
             reps.append(ps[0])
         reps.sort(key=lambda p: (p[3], p[4]))
         for p1, p2 in zip(reps, reps[1:]):
-            draw_connection(img, p1, p2, blobs=blobs)
+            draw_connection(img, (p1[3], p1[4]),
+                            (p2[3], p2[4]), blobs=blobs)
         SPARKLE_SPOTS = _sparkle_points(placed)
     if variant == "pools":
         draw_pools(img, placed)
