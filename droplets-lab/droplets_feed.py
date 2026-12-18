@@ -91,6 +91,8 @@ def build_items(outline):
         if row.get("crit"):
             crit.add(label)
     if dish:
+        if dinner.get("done"):
+            done.add(dish)
         serves = dinner.get("serves") or ""
         sub = ("tonight · for two" if "Nick + Kelsie" in serves
                else "tonight")
@@ -153,6 +155,10 @@ def render_frame(outline_path, out_path, hour=None):
                  for p in D.THREAD_PATHS],
         blobs=[[round(x), round(y), round(r), sq]
                for (x, y, r, sq) in D.BLOB_SPOTS],
+        sparkles=[[round(x), round(y), round(sz, 1),
+                   round(ph, 2)]
+                  for (x, y, sz, ph) in D.SPARKLE_SPOTS],
+        complete=1 if D.COMPLETE_DAY else 0,
         dk=D.darkness(hour))
     with open(out_path + ".threads_tmp.json", "w") as f:
         json.dump(data, f)
