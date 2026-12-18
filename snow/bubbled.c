@@ -428,7 +428,12 @@ static double hour_now(void) {
 static void buffer_draw(struct buffer *b) {
     memset(b->px, 0, (size_t)BW * BH * 4);
     cairo_t *cr = b->cr;
-    double fade = 1.0 - 0.30 * dk_now;
+    /* night bokeh (Boss, Dec 17): as darkness deepens the
+     * discs fade hard and swell — bigger, fainter, softer
+     * reads as out-of-focus bokeh instead of distinct
+     * circles stamped on the night sky */
+    double fade = 1.0 - 0.30 * dk_now - 0.45 * dk_now * dk_now;
+    double grow = 1.0 + 0.45 * dk_now;
     double hr = hour_now();
     /* underlay discs (4K model space -> buffer space x0.5) */
     for (int i = 0; i < NDISCS; i++) {
@@ -446,7 +451,8 @@ static void buffer_draw(struct buffer *b) {
         if (alpha > 1.0f)
             alpha = 1.0f;
         blit(cr, dsprites[d->tint][si], (float)(bx * 0.5),
-             (float)(by * 0.5), (float)dsize_rad[si], alpha);
+             (float)(by * 0.5), (float)(dsize_rad[si] * grow),
+             alpha);
     }
     for (int i = 0; i < 3; i++) {
         double x = heroes[i][0] + heroes[i][2] * elapsed;
@@ -463,7 +469,7 @@ static void buffer_draw(struct buffer *b) {
         y -= br;
         int si = dsprite_for((float)(br * 0.5));
         blit(cr, dsprites[0][si], (float)(x * 0.5),
-             (float)(y * 0.5), (float)dsize_rad[si],
+             (float)(y * 0.5), (float)(dsize_rad[si] * grow),
              (float)(1.0 * fade));
     }
     /* thread beads */
