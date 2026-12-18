@@ -598,9 +598,15 @@ def underlay_layer(hour, t=0.0):
     und = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ud = ImageDraw.Draw(und)
     rngu = random.Random(31)
-    fade = 1 - 0.30 * dk
+    # night bokeh (Boss, Dec 17): same curve as bubbled.c —
+    # discs fade hard and swell as darkness deepens, and the
+    # whole layer blurs wider, so night reads as diffuse
+    # bokeh instead of distinct circles
+    fade = 1 - 0.30 * dk - 0.45 * dk * dk
+    grow = 1 + 0.45 * dk
 
     def _ubub(bx, by, br, tint, strength):
+        br = br * grow
         a_fill = int(21 * strength * fade)
         ud.ellipse([bx - br, by - br, bx + br, by + br],
                    fill=tint + (a_fill,))
@@ -641,7 +647,7 @@ def underlay_layer(hour, t=0.0):
             (660, 2080, 48, -27, 80),     # under Photograph ~t=10
             (1680, 1180, 44, -42, 64)]:   # under Cardboard ~t=9
         _ubub(sx + vx * t, sy + vy * t, br, (255, 255, 255), 1.55)
-    return und.filter(ImageFilter.GaussianBlur(3))
+    return und.filter(ImageFilter.GaussianBlur(3 + 9 * dk))
 
 # ---------------------------------------------------------------- glass
 
@@ -1015,10 +1021,12 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
     # clear done glass, and the white halo pass at full
     # strength outlined every glyph. Done is carried by the
     # shrink, the clear glass and the green glow now, so the
-    # words go back to full dark ink (235) and the halo
-    # drops to a third.
+    # words use the dark ink and the halo drops to a third.
+    # v77 (Boss, same evening): a little more dim and
+    # translucent than the v76 full-strength pass — ink
+    # mixed 22% toward the old wash, alpha 198.
     ink = (150, 156, 162, 150) if (ghost and not done) else \
-        (INK_NOW + (235,)) if done else \
+        (mix(INK_NOW, DONE_NOW, 0.22) + (198,)) if done else \
         (DONE_NOW + (205,)) if ghost else (INK_NOW + (255,))
     halo_a = HALO_NOW // 3 if done else HALO_NOW
     y0 = cy - (R * 0.09 if sub else 0) - block_h / 2
@@ -1061,7 +1069,7 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
         sy = cy - (R * 0.09 if sub else 0) + block_h / 2 + R * 0.055
         d.text((cx - sw_ / 2, sy), sub, font=sf,
                fill=(148, 154, 160, 150) if (ghost and not done)
-               else (SUB_NOW + (225,)) if done
+               else (SUB_NOW + (192,)) if done
                else (DONE_NOW + (185,)) if ghost
                else (SUB_NOW + (230,)))
 
