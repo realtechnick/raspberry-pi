@@ -1203,6 +1203,7 @@ def title_block(img, day, subtitle, clock):
     # shadow), the hard dark rim and bright lower bevel stay,
     # and the main fill goes slightly translucent so the sky
     # ghosts through the letters like frosted glass.
+    dk = DK_NOW
     fnt = font(168, 800)
     cast = Image.new("RGBA", (1700, 330), (0, 0, 0, 0))
     cd = ImageDraw.Draw(cast)
@@ -1211,12 +1212,16 @@ def title_block(img, day, subtitle, clock):
                         (0, 0))
     d = ImageDraw.Draw(img)
     d.text((94, 24 - 7), day, font=fnt, fill=(8, 64, 92, 230))
-    d.text((94, 24 + 5), day, font=fnt, fill=(255, 255, 255, 135))
-    d.text((94, 24), day, font=fnt, fill=(255, 255, 255, 242))
+    d.text((94, 24 + 5), day, font=fnt,
+           fill=lerp((255,255,255),(140,175,220),dk)+(int(135-75*dk),))
+    d.text((94, 24), day, font=fnt,
+           fill=lerp((255,255,255),(186,208,232),dk)+(int(242-72*dk),))
     sf = font(54, 700)
     d.text((99, 212 - 4), subtitle, font=sf, fill=(8, 64, 92, 205))
-    d.text((99, 212 + 3), subtitle, font=sf, fill=(255, 255, 255, 110))
-    d.text((99, 212), subtitle, font=sf, fill=(255, 255, 255, 235))
+    d.text((99, 212 + 3), subtitle, font=sf,
+           fill=lerp((255,255,255),(140,175,220),dk)+(int(110-55*dk),))
+    d.text((99, 212), subtitle, font=sf,
+           fill=lerp((255,255,255),(186,208,232),dk)+(int(235-70*dk),))
     # clock pill, top right — which moment of the day this frame
     # is. v45 (Boss): the text sat off-center (drawn from its
     # top-left corner by PIL's default anchor, so the glyph box
@@ -1234,12 +1239,12 @@ def title_block(img, day, subtitle, clock):
     pill = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     pd = ImageDraw.Draw(pill)
     pd.rounded_rectangle(box, radius=(box[3] - box[1]) // 2,
-                         fill=(255, 255, 255, 92),
-                         outline=(255, 255, 255, 185), width=3)
+                         fill=lerp((255,255,255),(13,24,48),dk)+(int(92+73*dk),),
+                         outline=lerp((255,255,255),(140,175,220),dk)+(int(185-90*dk),), width=3)
     img.alpha_composite(pill)
     d = ImageDraw.Draw(img)
     d.text(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2),
-           clock, font=cf, fill=(8, 74, 104, 240),
+           clock, font=cf, fill=lerp((8,74,104),(186,208,232),dk)+(235,),
            anchor="mm")
 
 # ---------------------------------------------------------------- scene
