@@ -177,6 +177,33 @@ def output_active():
         return False
 
 
+_output_state = {"active": None, "checked": 0.0}
+
+
+def output_return_check():
+    """The 2026-12-18 wake lesson: when the panel output goes
+    off and comes back (panel_off.sh / panel_on.sh), a swaybg
+    started against the dead output can sit unpresented
+    indefinitely -- process alive, image right, screen dark.
+    Watch for the output's return edge in the light loop and
+    re-swap at once instead of waiting for the next full
+    render (which can lag minutes behind the wake on the
+    droplets page). do_swap already refuses to stomp a
+    foreign (card) swaybg, and a spurious edge costs one
+    seamless swaybg churn. Primed on first read: no swap
+    for the state boardd starts in."""
+    now = time.time()
+    if now - _output_state["checked"] < 2.0:
+        return
+    _output_state["checked"] = now
+    cur = output_active()
+    prev = _output_state["active"]
+    _output_state["active"] = cur
+    if prev is False and cur:
+        log("output returned: re-swapping swaybg")
+        do_swap()
+
+
 def tick_check():
     """A little sound when the day timeline's highlight bar moves
     to a different task (Boss, 2026-12-10). board.py publishes the
@@ -395,6 +422,7 @@ def main():
     while True:
         try:
             now = time.time()
+            output_return_check()
             if now >= next_full:
                 full_cycle()
                 next_full = (int(time.time()) // 30 + 1) * 30
