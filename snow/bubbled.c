@@ -30,6 +30,8 @@
 #include <time.h>
 #include <unistd.h>
 #include <poll.h>
+#include <ctype.h>
+#include <dirent.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -761,6 +763,63 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = registry_remove,
 };
 
+/* swaybg etiquette, shared with portraitd: 1 when a
+ * foreign swaybg (an announcement / report card: any
+ * swaybg whose -i image is not under ~/board/) is up,
+ * 0 when the board's own swaybg is serving, -1 when no
+ * swaybg is running at all (the gap between a card
+ * dismiss and boardd's restore -- hold state then). */
+static int swaybg_state(void) {
+    char home_board[512];
+    snprintf(home_board, sizeof(home_board), "%s/board/",
+             getenv("HOME"));
+    DIR *d = opendir("/proc");
+    if (!d)
+        return -1;
+    int state = -1;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!isdigit((unsigned char)e->d_name[0]))
+            continue;
+        char path[320];
+        snprintf(path, sizeof(path), "/proc/%s/cmdline",
+                 e->d_name);
+        FILE *f = fopen(path, "rb");
+        if (!f)
+            continue;
+        char buf[4096];
+        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        fclose(f);
+        if (n == 0)
+            continue;
+        buf[n] = 0;
+        if (!strstr(buf, "swaybg"))
+            continue;
+        /* judge only the token after -i, as portraitd does */
+        size_t i = 0;
+        const char *img = NULL;
+        while (i < n) {
+            const char *tok = buf + i;
+            size_t len = strlen(tok);
+            if (strcmp(tok, "-i") == 0 && i + len + 1 < n)
+                img = tok + len + 1;
+            i += len + 1;
+        }
+        if (!img)
+            continue;
+        if (strncmp(img, home_board,
+                    strlen(home_board)) != 0) {
+            state = 1;
+            break;
+        }
+        state = 0;
+    }
+    closedir(d);
+    return state;
+}
+
+static bool card_up = false;
+
 int main(void) {
     /* page gate: bubbled belongs to the droplets page only */
     {
@@ -815,13 +874,34 @@ int main(void) {
         if (wall_now_ms() - last_poll > 1000) {
             last_poll = wall_now_ms();
             load_threads();
+            /* card etiquette (Boss, 2026-12-18): while an
+             * announcement / report card owns the
+             * background, the droplets layers vacate --
+             * bubbles drifting over the card made it
+             * unreadable. Return only when the board's
+             * own swaybg is back (state 0); hold through
+             * the gap. */
+            int sbg = swaybg_state();
+            if (sbg == 1 && !card_up) {
+                card_up = true;
+                fprintf(stderr, "bubbled: card up, "
+                                "vacating\n");
+                if (surface)
+                    destroy_surface();
+            } else if (sbg == 0 && card_up) {
+                card_up = false;
+                fprintf(stderr, "bubbled: card gone, "
+                                "returning\n");
+                recreate_after = 0;
+            }
         }
         if (surface_closed) {
             destroy_surface();
             surface_closed = 0;
             recreate_after = wall_now_ms() + 2000;
         }
-        if (!surface && wall_now_ms() >= recreate_after)
+        if (!surface && !card_up
+            && wall_now_ms() >= recreate_after)
             create_surface();
         if (surface && !configured
             && wall_now_ms() - surface_created_wall > 5000) {
