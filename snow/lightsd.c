@@ -480,6 +480,25 @@ int main(int argc, char **argv) {
             return 0;
     }
 
+    /* page gate: the droplets page has no string lights,
+     * so on that page lightsd is a no-op — at boot as much
+     * as on a swap. set_view stops lightsd for swaps; this
+     * covers reboots, where the enabled unit would
+     * otherwise start over the droplets board. */
+    {
+        char path[256], buf[64] = "";
+        snprintf(path, sizeof(path), "%s/board/page_override",
+                 getenv("HOME"));
+        FILE *f = fopen(path, "r");
+        if (f) {
+            if (fgets(buf, sizeof(buf), f) == NULL)
+                buf[0] = 0;
+            fclose(f);
+        }
+        if (strncmp(buf, "droplets", 8) == 0)
+            return 0;
+    }
+
     display = wl_display_connect(NULL);
     if (!display) {
         fprintf(stderr, "lightsd: cannot connect to wayland\n");
