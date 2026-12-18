@@ -49,6 +49,27 @@ static cairo_surface_t *fg_img;
 static time_t fg_mtime;
 static bool fg_dirty = true;
 
+/* frame-callback liveness (bubbled's orphan test, adapted
+ * to a static presenter): every present() arms a frame
+ * callback; a live compositor fires it on the next frame.
+ * If it never fires, the surface is presented nowhere --
+ * the 2026-12-18 wake failure, where glassd loaded frames
+ * happily for minutes over a dead surface. */
+static bool frame_pending;
+static uint32_t frame_wait_since;
+
+static void frame_done(void *data, struct wl_callback *cb,
+                       uint32_t time) {
+    (void)data;
+    (void)time;
+    frame_pending = false;
+    if (cb)
+        wl_callback_destroy(cb);
+}
+static const struct wl_callback_listener frame_listener = {
+    .done = frame_done,
+};
+
 static uint32_t wall_now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -157,6 +178,12 @@ static void present(void) {
     wl_surface_damage_buffer(surface, 0, 0, BW, BH);
     wl_surface_commit(surface);
     fg_dirty = false;
+    if (!frame_pending) {
+        struct wl_callback *cb = wl_surface_frame(surface);
+        wl_callback_add_listener(cb, &frame_listener, NULL);
+        frame_pending = true;
+        frame_wait_since = wall_now_ms();
+    }
 }
 
 static void layer_configure(void *data,
@@ -198,6 +225,7 @@ static void destroy_surface(void) {
     configured = false;
     the_buf.busy = false;
     fg_dirty = true;
+    frame_pending = false;
 }
 
 static int surf_w = 3840, surf_h = 2160;
@@ -396,6 +424,19 @@ int main(void) {
                 fprintf(stderr, "glassd: card gone, "
                                 "returning\n");
                 recreate_after = 0;
+            }
+            /* orphan watchdog: a presented frame whose
+             * callback never fires means the surface is
+             * on no output -- recreate it, the way
+             * bubbled's stall watchdog does. */
+            if (frame_pending
+                && wall_now_ms() - frame_wait_since > 4000) {
+                fprintf(stderr, "glassd: frame callback "
+                                "never fired, surface "
+                                "presumed orphaned, "
+                                "recreating\n");
+                frame_pending = false;
+                surface_closed = 1;
             }
         }
         if (surface_closed) {
