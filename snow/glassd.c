@@ -57,12 +57,14 @@ static bool fg_dirty = true;
  * happily for minutes over a dead surface. */
 static bool frame_pending;
 static uint32_t frame_wait_since;
+static int frame_rearms;
 
 static void frame_done(void *data, struct wl_callback *cb,
                        uint32_t time) {
     (void)data;
     (void)time;
     frame_pending = false;
+    frame_rearms = 0;
     if (cb)
         wl_callback_destroy(cb);
 }
@@ -176,14 +178,19 @@ static void present(void) {
     the_buf.busy = true;
     wl_surface_attach(surface, the_buf.wlbuf, 0, 0);
     wl_surface_damage_buffer(surface, 0, 0, BW, BH);
-    wl_surface_commit(surface);
-    fg_dirty = false;
+    /* the frame request must ride THIS commit (bubbled's
+     * order): requested after the commit, it waits on a
+     * future commit a static presenter may not make for a
+     * minute -- the watchdog then mistook a healthy surface
+     * for an orphan and blinked the board (Boss, 2026-12-18) */
     if (!frame_pending) {
         struct wl_callback *cb = wl_surface_frame(surface);
         wl_callback_add_listener(cb, &frame_listener, NULL);
         frame_pending = true;
         frame_wait_since = wall_now_ms();
     }
+    wl_surface_commit(surface);
+    fg_dirty = false;
 }
 
 static void layer_configure(void *data,
@@ -226,6 +233,7 @@ static void destroy_surface(void) {
     the_buf.busy = false;
     fg_dirty = true;
     frame_pending = false;
+    frame_rearms = 0;
 }
 
 static int surf_w = 3840, surf_h = 2160;
@@ -427,16 +435,27 @@ int main(void) {
             }
             /* orphan watchdog: a presented frame whose
              * callback never fires means the surface is
-             * on no output -- recreate it, the way
-             * bubbled's stall watchdog does. */
+             * on no output. bubbled's two-strike rule: the
+             * first miss re-presents and re-arms; only a
+             * second consecutive miss recreates. */
             if (frame_pending
                 && wall_now_ms() - frame_wait_since > 4000) {
-                fprintf(stderr, "glassd: frame callback "
-                                "never fired, surface "
-                                "presumed orphaned, "
-                                "recreating\n");
                 frame_pending = false;
-                surface_closed = 1;
+                if (frame_rearms >= 1) {
+                    fprintf(stderr, "glassd: frame "
+                                    "callback never fired "
+                                    "twice, surface "
+                                    "presumed orphaned, "
+                                    "recreating\n");
+                    frame_rearms = 0;
+                    surface_closed = 1;
+                } else {
+                    fprintf(stderr, "glassd: frame "
+                                    "callback missed, "
+                                    "re-presenting\n");
+                    frame_rearms++;
+                    fg_dirty = true;
+                }
             }
         }
         if (surface_closed) {
