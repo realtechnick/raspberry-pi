@@ -1724,6 +1724,52 @@ def _layout(hour, items):
         if not moved:
             break
 
+    # COMPLETE DAY (v80, Boss): when the whole day is done,
+    # the droplets come together — every one of today's
+    # droplets leans toward the shared centroid, then the
+    # same clearance math re-runs so nothing touches. The
+    # day ends as one constellation, not a scatter.
+    if COMPLETE_DAY:
+        live = [nd for nd in alln
+                if nd["spec"].get("kind") != "tomorrow"]
+        if len(live) > 1:
+            cxm = sum(nd["x"] for nd in live) / len(live)
+            cym = sum(nd["y"] for nd in live) / len(live)
+            for nd in live:
+                nd["x"] += (cxm - nd["x"]) * 0.20
+                nd["y"] += (cym - nd["y"]) * 0.20
+            for _ in range(160):
+                moved = False
+                for i in range(len(alln)):
+                    a = alln[i]
+                    for j in range(i + 1, len(alln)):
+                        b = alln[j]
+                        dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                        d = math.hypot(dx, dy) or 0.01
+                        ux, uy = dx / d, dy / d
+                        need = _reff(a, ux, uy) \
+                            + _reff(b, ux, uy) + _gap(a, b)
+                        if d < need:
+                            push = (need - d) * 0.5
+                            wa = b["mass"] / (a["mass"]
+                                              + b["mass"])
+                            wb = a["mass"] / (a["mass"]
+                                              + b["mass"])
+                            a["x"] -= ux * push * 2 * wa
+                            a["y"] -= uy * push * 2 * wa
+                            b["x"] += ux * push * 2 * wb
+                            b["y"] += uy * push * 2 * wb
+                            moved = True
+                for nd in alln:
+                    nd["x"] = min(max(nd["x"], nd["R"] + 46),
+                                  W - nd["R"] - 46)
+                    nd["y"] = min(max(
+                        nd["y"],
+                        296 + nd["R"] * nd["squash"]),
+                        H - nd["R"] * nd["squash"] - 36)
+                if not moved:
+                    break
+
     # captions follow their cluster AND dodge every bubble, the
     # title block, the clock AND the thread corridors (v28's
     # first cut parked DINNER on top of Apple and HOME on Start
@@ -2184,6 +2230,8 @@ def _snow_caps(img, placed):
 
 DRIP_SPOTS = []
 BLOB_SPOTS = []
+COMPLETE_DAY = False
+SPARKLE_SPOTS = []
 
 def drips_layer(t):
     """Rain on the glass (Boss's over-the-top detail): a bead
@@ -2301,6 +2349,63 @@ def _status_glow_tile(x, y, R, seed, squash, rgb):
     tile.putalpha(alpha)
     return tile, left, top
 
+def _day_complete(specs):
+    """The golden state (v80, Boss): every item that belongs
+    to TODAY is done. Tomorrow's ghosts don't count against
+    it — they're not today's work."""
+    if not specs:
+        return False
+    done_any = False
+    for s in specs:
+        if s.get("kind") == "tomorrow":
+            continue
+        if s["label"] in DONE_SET:
+            done_any = True
+        else:
+            return False
+    return done_any
+
+def _sparkle_points(placed):
+    """Seeded sparkles inside each done droplet (v80):
+    (x, y, size, phase) in 4K space — drawn on the fg by
+    _draw_sparkles and exported for bubbled's live twinkle."""
+    import zlib as _zl
+    pts = []
+    for (label, _s, _i, x, y, R, is_done, is_ghost,
+         _sq) in placed:
+        if not is_done or is_ghost:
+            continue
+        rng = random.Random(_zl.crc32(label.encode()) + 80)
+        for _ in range(5):
+            a = rng.uniform(0, 6.283)
+            rr = R * rng.uniform(0.15, 0.78)
+            pts.append((x + rr * math.cos(a),
+                        y + rr * math.sin(a) * 0.9,
+                        rng.uniform(9, 20),
+                        rng.uniform(0, 6.283)))
+    return pts
+
+def _draw_sparkles(img, pts, t=2.6):
+    """Soft 4-point glints (v80): two slim crossed diamonds
+    and a bright heart, alpha breathing with each point's
+    phase — the static twin of bubbled's live twinkle."""
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for (x, y, sz, ph) in pts:
+        tw = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 1.3 + ph))
+        a = int(150 * tw)
+        d.polygon([(x, y - sz), (x + sz * 0.18, y),
+                   (x, y + sz), (x - sz * 0.18, y)],
+                  fill=(255, 236, 180, a))
+        d.polygon([(x - sz * 0.7, y), (x, y - sz * 0.18),
+                   (x + sz * 0.7, y), (x, y + sz * 0.18)],
+                  fill=(255, 236, 180, int(a * 0.8)))
+        d.ellipse([x - sz * 0.16, y - sz * 0.16,
+                   x + sz * 0.16, y + sz * 0.16],
+                  fill=(255, 250, 225, int(190 * tw)))
+    img.alpha_composite(layer.filter(
+        ImageFilter.GaussianBlur(1.2)))
+
 
 def render_stack(hour, variant="pools", items=None,
                  weather="clear"):
@@ -2313,6 +2418,8 @@ def render_stack(hour, variant="pools", items=None,
     their static transparency. No per-frame glass cost at all."""
     _set_inks(hour)
     specs = ITEMS if items is None else items
+    global COMPLETE_DAY, SPARKLE_SPOTS
+    COMPLETE_DAY = _day_complete(specs)
     placed = _place(hour, specs)
     global THREAD_PATHS, WX_NOW, DRIP_SPOTS, BLOB_SPOTS
     THREAD_PATHS = _thread_paths(placed, specs)
@@ -2320,6 +2427,8 @@ def render_stack(hour, variant="pools", items=None,
     DRIP_SPOTS = [(p[3], p[4], p[5], p[8], p[0]) for p in placed
                   if p[5] > 140 and not p[7]]
     BLOB_SPOTS = [(p[3], p[4], p[5], p[8]) for p in placed]
+    SPARKLE_SPOTS = _sparkle_points(placed) \
+        if COMPLETE_DAY else []
     bg = background(hour, variant, with_underlay=False,
                     weather=weather)
     if variant == "pools":
@@ -2333,6 +2442,28 @@ def render_stack(hour, variant="pools", items=None,
              for p in placed]
     for p1, p2 in _threads(placed, specs):
         draw_connection(fg, p1, p2, beads=False, blobs=blobs)
+    if COMPLETE_DAY:
+        # cohesion web (v80): within each cluster the done
+        # droplets chain into one constellation, and the
+        # clusters link nearest-to-nearest — the whole day
+        # visibly holding together
+        by_label = {s["label"]: s for s in specs}
+        groups = {}
+        for p in placed:
+            if p[6] and not p[7]:
+                groups.setdefault(
+                    by_label[p[0]].get("cluster"), []).append(p)
+        reps = []
+        for cl, ps in groups.items():
+            ps.sort(key=lambda p: (p[3], p[4]))
+            for p1, p2 in zip(ps, ps[1:]):
+                draw_connection(fg, p1, p2, beads=False,
+                                blobs=blobs)
+            reps.append(ps[0])
+        reps.sort(key=lambda p: (p[3], p[4]))
+        for p1, p2 in zip(reps, reps[1:]):
+            draw_connection(fg, p1, p2, beads=False,
+                            blobs=blobs)
     # shadows: plain translucent darkening — NO punch-out here.
     # This layer composites over the live underlay, so a shadow
     # correctly falls on whatever is beneath, bubbles included.
@@ -2349,7 +2480,10 @@ def render_stack(hour, variant="pools", items=None,
     for (label, sub, info, x, y, R, is_done, is_ghost,
          squash) in placed:
         seed = zlib.crc32(label.encode()) % 10000
-        glass_bubble(fg, x, y, R, info["color"], seed,
+        col = info["color"]
+        if COMPLETE_DAY and is_done:
+            col = mix(col, (250, 190, 90), 0.45)
+        glass_bubble(fg, x, y, R, col, seed,
                      done=is_done, ghost=is_ghost, squash=squash,
                      flat=True)
         if label in CRIT and not is_done:
@@ -2358,10 +2492,14 @@ def render_stack(hour, variant="pools", items=None,
             fg.alpha_composite(tile, (tx, ty))
         elif is_done:
             tile, tx, ty = _status_glow_tile(
-                x, y, R, seed, squash, (46, 196, 104))
+                x, y, R, seed, squash,
+                (255, 176, 66) if COMPLETE_DAY
+                else (46, 196, 104))
             fg.alpha_composite(tile, (tx, ty))
         bubble_text(fg, x, y, R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
+    if COMPLETE_DAY:
+        _draw_sparkles(fg, SPARKLE_SPOTS)
     if weather == "snow":
         _snow_caps(fg, placed)
     for name, (cx, cy, csz) in CAPTIONS.items():
@@ -2403,6 +2541,8 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
     SUB_NOW = lerp((10, 70, 96), (6, 44, 66), dk)
     HALO_NOW = int(80 + 55 * dk)
     img = background(hour, variant, t, weather=weather)
+    global COMPLETE_DAY, SPARKLE_SPOTS
+    COMPLETE_DAY = _day_complete(ITEMS)
     placed = _place(hour)
     import zlib as _zl2
     blobs = [(p[3], p[4], p[5],
@@ -2410,6 +2550,23 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
              for p in placed]
     for p1, p2 in _threads(placed, ITEMS):
         draw_connection(img, p1, p2, blobs=blobs)
+    if COMPLETE_DAY:
+        by_label = {s["label"]: s for s in ITEMS}
+        groups = {}
+        for p in placed:
+            if p[6] and not p[7]:
+                groups.setdefault(
+                    by_label[p[0]].get("cluster"), []).append(p)
+        reps = []
+        for cl, ps in groups.items():
+            ps.sort(key=lambda p: (p[3], p[4]))
+            for p1, p2 in zip(ps, ps[1:]):
+                draw_connection(img, p1, p2, blobs=blobs)
+            reps.append(ps[0])
+        reps.sort(key=lambda p: (p[3], p[4]))
+        for p1, p2 in zip(reps, reps[1:]):
+            draw_connection(img, p1, p2, blobs=blobs)
+        SPARKLE_SPOTS = _sparkle_points(placed)
     if variant == "pools":
         draw_pools(img, placed)
     if weather != "clear":
@@ -2423,7 +2580,10 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
     import zlib
     for (label, sub, info, x, y, R, is_done, is_ghost, squash) in placed:
         seed = zlib.crc32(label.encode()) % 10000
-        glass_bubble(img, x, y, R, info["color"], seed,
+        col = info["color"]
+        if COMPLETE_DAY and is_done:
+            col = mix(col, (250, 190, 90), 0.45)
+        glass_bubble(img, x, y, R, col, seed,
                      done=is_done, ghost=is_ghost, squash=squash)
         if label in CRIT and not is_done:
             tile, tx, ty = _status_glow_tile(
@@ -2431,10 +2591,14 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
             img.alpha_composite(tile, (tx, ty))
         elif is_done:
             tile, tx, ty = _status_glow_tile(
-                x, y, R, seed, squash, (46, 196, 104))
+                x, y, R, seed, squash,
+                (255, 176, 66) if COMPLETE_DAY
+                else (46, 196, 104))
             img.alpha_composite(tile, (tx, ty))
         bubble_text(img, x, y, R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
+    if COMPLETE_DAY:
+        _draw_sparkles(img, SPARKLE_SPOTS, t)
     if weather == "snow":
         _snow_caps(img, placed)
     for name, (cx, cy, csz) in CAPTIONS.items():
