@@ -1010,8 +1010,17 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
                     or sf_size <= 24:
                 break
             sf_size *= 0.92
+    # done text (v76, Boss): the old DONE_NOW wash — a pale
+    # blue-grey at 205 — read greenish and faint over the
+    # clear done glass, and the white halo pass at full
+    # strength outlined every glyph. Done is carried by the
+    # shrink, the clear glass and the green glow now, so the
+    # words go back to full dark ink (235) and the halo
+    # drops to a third.
     ink = (150, 156, 162, 150) if (ghost and not done) else \
-        (DONE_NOW + (205,)) if (done or ghost) else (INK_NOW + (255,))
+        (INK_NOW + (235,)) if done else \
+        (DONE_NOW + (205,)) if ghost else (INK_NOW + (255,))
+    halo_a = HALO_NOW // 3 if done else HALO_NOW
     y0 = cy - (R * 0.09 if sub else 0) - block_h / 2
     # soft dark shadow under the glyphs (Boss, v41): SN Pro read
     # a little hard on the pale glass — not thinness (it lays
@@ -1044,7 +1053,7 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
     for ln in lines:
         w_ = d.textlength(ln, font=fnt)
         d.text((cx - w_ / 2, y + 3), ln, font=fnt,
-               fill=(255, 255, 255, HALO_NOW))
+               fill=(255, 255, 255, halo_a))
         d.text((cx - w_ / 2, y), ln, font=fnt, fill=ink)
         y += lh
     if sub:
@@ -1052,7 +1061,8 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
         sy = cy - (R * 0.09 if sub else 0) + block_h / 2 + R * 0.055
         d.text((cx - sw_ / 2, sy), sub, font=sf,
                fill=(148, 154, 160, 150) if (ghost and not done)
-               else (DONE_NOW + (185,)) if (done or ghost)
+               else (SUB_NOW + (225,)) if done
+               else (DONE_NOW + (185,)) if ghost
                else (SUB_NOW + (230,)))
 
 # ---------------------------------------------------------------- threads
