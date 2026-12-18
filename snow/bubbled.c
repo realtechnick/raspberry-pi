@@ -45,6 +45,7 @@
 #define MAX_THREADS 24
 #define MAX_PTS 160
 #define MAX_BLOBS 48
+#define MAX_SPARKLES 160
 #define NDISCS 17
 #define TRAVEL 7.0
 
@@ -66,6 +67,8 @@ struct thread {
 static struct thread threads[MAX_THREADS];
 static int nthreads;
 static float blobs[MAX_BLOBS][4]; /* cx, cy, R, squash (4K) */
+static float sparkles[MAX_SPARKLES][4]; /* x, y, size, phase (4K) */
+static int nsparkles = 0;
 static int nblobs;
 static double dk_now = 0.0;
 static time_t threads_mtime;
@@ -177,6 +180,42 @@ static void load_threads(void) {
                 for (int i = 0; i < 4; i++)
                     blobs[nblobs][i] = (float)v[i];
                 nblobs++;
+                q = qq;
+            }
+        }
+    }
+    /* sparkles: [[x, y, size, phase], ...] — present only
+     * when the renderer says the day is complete (v80) */
+    nsparkles = 0;
+    const char *spk_at = strstr(buf, "\"sparkles\"");
+    if (spk_at) {
+        const char *start = strchr(spk_at, '[');
+        if (start) {
+            int depth = 0;
+            const char *end = start;
+            for (; *end; end++) {
+                if (*end == '[')
+                    depth++;
+                else if (*end == ']' && --depth == 0)
+                    break;
+            }
+            const char *q = start;
+            while (q < end && nsparkles < MAX_SPARKLES) {
+                double v[4];
+                const char *qq = q;
+                int ok = 1;
+                for (int i = 0; i < 4; i++) {
+                    qq = next_num(qq, &v[i]);
+                    if (!qq || qq > end) {
+                        ok = 0;
+                        break;
+                    }
+                }
+                if (!ok)
+                    break;
+                for (int i = 0; i < 4; i++)
+                    sparkles[nsparkles][i] = (float)v[i];
+                nsparkles++;
                 q = qq;
             }
         }
@@ -471,6 +510,27 @@ static void buffer_draw(struct buffer *b) {
         blit(cr, dsprites[0][si], (float)(x * 0.5),
              (float)(y * 0.5), (float)(dsize_rad[si] * grow),
              (float)(1.0 * fade));
+    }
+    /* golden-day sparkles (v80, Boss): soft twinkling
+     * glints inside the done droplets when the whole day
+     * is complete — points come from the renderer via
+     * threads.json, so an incomplete day simply has none */
+    for (int i = 0; i < nsparkles; i++) {
+        double tw = 0.45 + 0.55 * (0.5 + 0.5
+                    * sin(elapsed * 1.3 + sparkles[i][3]));
+        double sz = sparkles[i][2] * 0.5 * (0.8 + 0.3 * tw);
+        double cx = sparkles[i][0] * 0.5;
+        double cy = sparkles[i][1] * 0.5;
+        cairo_set_source_rgba(cr, 1.0, 0.93, 0.71, 0.5 * tw);
+        cairo_set_line_width(cr, 1.6);
+        cairo_move_to(cr, cx - sz, cy);
+        cairo_line_to(cr, cx + sz, cy);
+        cairo_move_to(cr, cx, cy - sz);
+        cairo_line_to(cr, cx, cy + sz);
+        cairo_stroke(cr);
+        cairo_set_source_rgba(cr, 1.0, 0.98, 0.88, 0.75 * tw);
+        cairo_arc(cr, cx, cy, sz * 0.18, 0, 6.2832);
+        cairo_fill(cr);
     }
     /* thread beads */
     for (int ti = 0; ti < nthreads; ti++) {
