@@ -480,6 +480,24 @@ int main(void) {
         if (strncmp(buf, "christmas", 9) != 0)
             return 0;
     }
+    /* page gate: the droplets page draws its own weather
+     * snow, so on that page snowd is a no-op — at boot as
+     * much as on a swap. set_view stops snowd for swaps;
+     * this covers reboots, where the enabled unit would
+     * otherwise start over the droplets board. */
+    {
+        char path[256], buf[64] = "";
+        snprintf(path, sizeof(path), "%s/board/page_override",
+                 getenv("HOME"));
+        FILE *f = fopen(path, "r");
+        if (f) {
+            if (fgets(buf, sizeof(buf), f) == NULL)
+                buf[0] = 0;
+            fclose(f);
+        }
+        if (strncmp(buf, "droplets", 8) == 0)
+            return 0;
+    }
     if (perf_on()) {
         surf_w = 1920;
         surf_h = 1080;
