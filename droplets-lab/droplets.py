@@ -1176,10 +1176,10 @@ def caption(img, cx, cy, text, size=50):
     # pale text — on the same dk curve as the rest.
     dk = DK_NOW
     fill_c = lerp((255, 255, 255), (13, 24, 48), dk)
-    fill_a = int(lerp(92, 165, dk))
+    fill_a = int(92 + (165 - 92) * dk)
     out_c = lerp((255, 255, 255), (140, 175, 220), dk)
-    out_a = int(lerp(185, 95, dk))
-    line_a = int(lerp(225, 60, dk))
+    out_a = int(185 + (95 - 185) * dk)
+    line_a = int(225 + (60 - 225) * dk)
     txt_c = lerp((8, 74, 104), (186, 208, 232), dk)
     pill = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     pd = ImageDraw.Draw(pill)
