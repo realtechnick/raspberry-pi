@@ -44,6 +44,7 @@ DONE_INK = (88, 118, 132)
 # never a light font.
 INK_NOW = INK_DEEP
 DONE_NOW = DONE_INK
+DK_NOW = 0.0
 SUB_NOW = (10, 70, 96)
 HALO_NOW = 80
 
@@ -1168,16 +1169,29 @@ def caption(img, cx, cy, text, size=50):
     pad_x, pad_y = 40 * k, 20 * k
     box = [cx - tw_ / 2 - pad_x, cy - 50 * k - pad_y,
            cx + tw_ / 2 + pad_x, cy + 50 * k + pad_y]
+    # night dark-mode (v78, Boss): the frosted white pill
+    # kept its daytime brightness while everything else
+    # dimmed with dk, so at night the group labels glared.
+    # The pill inverts with darkness — dark glass, soft
+    # pale text — on the same dk curve as the rest.
+    dk = DK_NOW
+    fill_c = lerp((255, 255, 255), (13, 24, 48), dk)
+    fill_a = int(lerp(92, 165, dk))
+    out_c = lerp((255, 255, 255), (140, 175, 220), dk)
+    out_a = int(lerp(185, 95, dk))
+    line_a = int(lerp(225, 60, dk))
+    txt_c = lerp((8, 74, 104), (186, 208, 232), dk)
     pill = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     pd = ImageDraw.Draw(pill)
-    pd.rounded_rectangle(box, radius=52 * k, fill=(255, 255, 255, 92),
-                         outline=(255, 255, 255, 185), width=3)
+    pd.rounded_rectangle(box, radius=52 * k,
+                         fill=fill_c + (fill_a,),
+                         outline=out_c + (out_a,), width=3)
     pd.line([box[0] + 52 * k, box[1] + 3, box[2] - 52 * k, box[1] + 3],
-            fill=(255, 255, 255, 225), width=3)
+            fill=(255, 255, 255, line_a), width=3)
     img.alpha_composite(pill)
     d = ImageDraw.Draw(img)
     d.text((cx - tw_ / 2, cy - 37 * k), label, font=fnt,
-           fill=(8, 74, 104, 235))
+           fill=txt_c + (235,))
 
 DAY_TITLE = "Tuesday"
 DAY_SUB = "December 15th"   # full write-out (Boss, v42)
@@ -1983,8 +1997,9 @@ def thread_beads_layer(paths, t, travel=7.0):
     return layer.filter(ImageFilter.GaussianBlur(3))
 
 def _set_inks(hour):
-    global INK_NOW, DONE_NOW, SUB_NOW, HALO_NOW
+    global INK_NOW, DONE_NOW, SUB_NOW, HALO_NOW, DK_NOW
     dk = darkness(hour)
+    DK_NOW = dk
     INK_NOW = lerp((7, 44, 63), (4, 26, 40), dk)
     DONE_NOW = lerp((88, 118, 132), (62, 90, 104), dk)
     SUB_NOW = lerp((10, 70, 96), (6, 44, 66), dk)
@@ -2374,9 +2389,10 @@ def time_scale(hour, info):
         -((hour - info["peak"]) ** 2) / (2 * info["sigma"] ** 2))
 
 def render(hour, variant="pools", t=0.0, weather="clear"):
-    global INK_NOW, DONE_NOW, SUB_NOW, HALO_NOW
+    global INK_NOW, DONE_NOW, SUB_NOW, HALO_NOW, DK_NOW
     dk = darkness(hour)
     # dark font at every hour (Kelsie); night = deeper ink + halo
+    DK_NOW = dk
     INK_NOW = lerp((7, 44, 63), (4, 26, 40), dk)
     DONE_NOW = lerp((88, 118, 132), (62, 90, 104), dk)
     SUB_NOW = lerp((10, 70, 96), (6, 44, 66), dk)
