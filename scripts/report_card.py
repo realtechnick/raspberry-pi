@@ -108,13 +108,18 @@ SANS = '/home/technick/.local/share/fonts/LiberationSans-Regular.ttf'
 SANS_B = '/home/technick/.local/share/fonts/LiberationSans-Bold.ttf'
 
 
+REPORT_VOL = '0.25'  # Boss, 2026-12-18: reports at 1.0 were
+# "crazy loud" -- the assert below exists to defeat the
+# WirePlumber restore slot, but the level it asserts is his.
+
+
 def assert_stream_volume(apath, env):
     """pw-play asks for full volume, but WirePlumber restores a
     saved Music-role stream volume (0.125 here, a Soloist-era
     leftover) over the top of it -- which buried the 2026-12-06
     midday report under the christmas loop even though pw-play
     ran clean for the full two minutes. Find our stream in
-    pw-dump by media.name and set it to 1.0 explicitly."""
+    pw-dump by media.name and set it to REPORT_VOL explicitly."""
     base = os.path.basename(apath)
     deadline = time.time() + 3
     while time.time() < deadline:
@@ -126,11 +131,11 @@ def assert_stream_volume(apath, env):
                 props = (obj.get('info') or {}).get('props') or {}
                 if base in str(props.get('media.name', '')):
                     subprocess.run(['wpctl', 'set-volume',
-                                    str(obj['id']), '1.0'],
+                                    str(obj['id']), REPORT_VOL],
                                    env=env, capture_output=True,
                                    timeout=3)
-                    print('stream volume asserted 1.0 (node %s)'
-                          % obj['id'])
+                    print('stream volume asserted %s (node %s)'
+                          % (REPORT_VOL, obj['id']))
                     return True
         except Exception:
             pass
