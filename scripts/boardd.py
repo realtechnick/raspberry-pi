@@ -185,7 +185,8 @@ def output_return_check():
     off and comes back (panel_off.sh / panel_on.sh), a swaybg
     started against the dead output can sit unpresented
     indefinitely -- process alive, image right, screen dark.
-    Watch for the output's return edge in the light loop and
+    Watch for the output's return edge (from the watch
+    thread -- the main loop is busy rendering) and
     re-swap at once instead of waiting for the next full
     render (which can lag minutes behind the wake on the
     droplets page). do_swap already refuses to stomp a
@@ -202,6 +203,22 @@ def output_return_check():
     if prev is False and cur:
         log("output returned: re-swapping swaybg")
         do_swap()
+
+
+def _output_watch_loop():
+    """output_return_check on its own thread: the main loop
+    spends most of its life inside full_cycle's render on
+    the droplets page, so a 25 s panel-off window can fall
+    entirely between two main-loop iterations and the edge
+    is never seen (proven 2026-12-18: the check existed and
+    never fired). do_swap is lock-serialized, so calling it
+    from here is safe."""
+    while True:
+        try:
+            output_return_check()
+        except Exception:
+            pass
+        time.sleep(0.5)
 
 
 def tick_check():
@@ -419,10 +436,11 @@ def main():
     last_uri = None
     last_playing = None
     last_tile = 0.0
+    threading.Thread(target=_output_watch_loop,
+                     daemon=True).start()
     while True:
         try:
             now = time.time()
-            output_return_check()
             if now >= next_full:
                 full_cycle()
                 next_full = (int(time.time()) // 30 + 1) * 30
