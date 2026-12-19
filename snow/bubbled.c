@@ -8,7 +8,11 @@
  *   2. thread beads — three beads per connector thread riding
  *      the polylines board.py exports to threads.json, swelling
  *      as they travel, softening inside a droplet, absorbed at
- *      the parent.
+ *      the parent;
+ *   3. the aurora bands (2026-12-18) — the sky's teal/green/
+ *      violet sine ribbons, once baked into bg.png, now soft
+ *      sprites animated with a travelling wave phase from
+ *      the "bands" spec in threads.json.
  * Motion parameters mirror droplets.py's underlay_layer /
  * thread_beads_layer (the lab previews Boss approved). The
  * daemon re-reads threads.json when it changes (every board
@@ -48,6 +52,7 @@
 #define MAX_PTS 160
 #define MAX_BLOBS 48
 #define MAX_SPARKLES 160
+#define MAX_BANDS 6
 #define NDISCS 17
 #define TRAVEL 7.0
 
@@ -71,6 +76,13 @@ static int nthreads;
 static float blobs[MAX_BLOBS][4]; /* cx, cy, R, squash (4K) */
 static float sparkles[MAX_SPARKLES][4]; /* x, y, size, phase (4K) */
 static int nsparkles = 0;
+/* aurora bands (Boss, 2026-12-18): base_y, amp, r, g, b,
+ * alpha, thick (4K space) — exported by the renderer via
+ * threads.json; animated live below */
+static float bands[MAX_BANDS][7];
+static int nbands = 0;
+static cairo_surface_t *band_sprites[MAX_BANDS];
+static double band_sprite_dk = -1.0;
 static int nblobs;
 static double dk_now = 0.0;
 static time_t threads_mtime;
@@ -218,6 +230,42 @@ static void load_threads(void) {
                 for (int i = 0; i < 4; i++)
                     sparkles[nsparkles][i] = (float)v[i];
                 nsparkles++;
+                q = qq;
+            }
+        }
+    }
+    /* bands: [[base_y, amp, r, g, b, alpha, thick], ...]
+     * — the aurora spec from droplets.py RIBBONS */
+    nbands = 0;
+    const char *bnd_at = strstr(buf, "\"bands\"");
+    if (bnd_at) {
+        const char *start = strchr(bnd_at, '[');
+        if (start) {
+            int depth = 0;
+            const char *end = start;
+            for (; *end; end++) {
+                if (*end == '[')
+                    depth++;
+                else if (*end == ']' && --depth == 0)
+                    break;
+            }
+            const char *q = start;
+            while (q < end && nbands < MAX_BANDS) {
+                double v[7];
+                const char *qq = q;
+                int ok = 1;
+                for (int i = 0; i < 7; i++) {
+                    qq = next_num(qq, &v[i]);
+                    if (!qq || qq > end) {
+                        ok = 0;
+                        break;
+                    }
+                }
+                if (!ok)
+                    break;
+                for (int i = 0; i < 7; i++)
+                    bands[nbands][i] = (float)v[i];
+                nbands++;
                 q = qq;
             }
         }
@@ -466,9 +514,90 @@ static double hour_now(void) {
     return tmv.tm_hour + tmv.tm_min / 60.0 + tmv.tm_sec / 3600.0;
 }
 
+/* ---------------- aurora bands ---------------- */
+/* Each band is a full-width sprite: the band colour with
+ * a vertical alpha falloff (full through the band's
+ * thickness, feathered into BAND_M px of margin above
+ * and below) -- the softness the static render used to
+ * buy with a radius-46 full-canvas blur, baked once here
+ * instead. The wave is drawn by slicing the sprite into
+ * vertical strips, each strip offset by the sine at its
+ * x, the phase travelling with elapsed time. Speeds are
+ * production-calm (Boss saw them faster in the prototype
+ * and knows the dial). */
+#define BAND_M 26
+static const double band_speeds[3] = {0.30, 0.22, 0.38};
+
+static int band_sprite_h(int i) {
+    return (int)(bands[i][6] * 0.5) + 2 * BAND_M;
+}
+
+static void band_sprites_build(void) {
+    double dim = 1.0 - 0.5 * dk_now;
+    for (int i = 0; i < nbands; i++) {
+        if (band_sprites[i])
+            cairo_surface_destroy(band_sprites[i]);
+        int h = band_sprite_h(i);
+        cairo_surface_t *s = cairo_image_surface_create(
+            CAIRO_FORMAT_ARGB32, BW, h);
+        cairo_t *c = cairo_create(s);
+        double thick_h = bands[i][6] * 0.5;
+        double a = bands[i][5] / 255.0 * dim;
+        double r = bands[i][2] / 255.0;
+        double gcol = bands[i][3] / 255.0;
+        double bcol = bands[i][4] / 255.0;
+        cairo_pattern_t *g = cairo_pattern_create_linear(
+            0, 0, 0, h);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, r, gcol,
+                                          bcol, 0.0);
+        cairo_pattern_add_color_stop_rgba(
+            g, (double)BAND_M / h, r, gcol, bcol, a);
+        cairo_pattern_add_color_stop_rgba(
+            g, (BAND_M + thick_h) / h, r, gcol, bcol, a);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, r, gcol,
+                                          bcol, 0.0);
+        cairo_set_source(c, g);
+        cairo_paint(c);
+        cairo_pattern_destroy(g);
+        cairo_destroy(c);
+        cairo_surface_flush(s);
+        band_sprites[i] = s;
+    }
+    band_sprite_dk = dk_now;
+}
+
+static void bands_draw(cairo_t *cr) {
+    if (nbands == 0)
+        return;
+    if (!band_sprites[0]
+        || fabs(dk_now - band_sprite_dk) > 0.05)
+        band_sprites_build();
+    for (int i = 0; i < nbands; i++) {
+        double spd = band_speeds[i % 3];
+        int h = band_sprite_h(i);
+        for (int sx = 0; sx < BW; sx += 24) {
+            double x4k = sx * 2.0;
+            double top4k = bands[i][0] + bands[i][1]
+                * sin(x4k / 620.0 + bands[i][0]
+                      + elapsed * spd);
+            double dy = top4k * 0.5 - BAND_M;
+            cairo_save(cr);
+            cairo_rectangle(cr, sx, dy, 24, h);
+            cairo_clip(cr);
+            cairo_set_source_surface(cr, band_sprites[i],
+                                     0, dy);
+            cairo_paint(cr);
+            cairo_restore(cr);
+        }
+    }
+}
+
 static void buffer_draw(struct buffer *b) {
     memset(b->px, 0, (size_t)BW * BH * 4);
     cairo_t *cr = b->cr;
+    /* aurora bands first: the back of this layer, as they
+     * were the back of the static sky */
+    bands_draw(cr);
     /* night bokeh (Boss, Dec 17): as darkness deepens the
      * discs fade hard and swell — bigger, fainter, softer
      * reads as out-of-focus bokeh instead of distinct
