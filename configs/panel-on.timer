@@ -1,8 +1,9 @@
 [Unit]
-Description=Morning panel on at 08:00
+Description=Panel on: weekdays 08:30, weekends 10:00 (Boss, 2026-12-18)
 
 [Timer]
-OnCalendar=*-*-* 08:00:00
+OnCalendar=Mon..Fri *-*-* 08:30:00
+OnCalendar=Sat,Sun *-*-* 10:00:00
 Unit=panel-on.service
 
 [Install]
