@@ -513,25 +513,63 @@ static void buffer_draw(struct buffer *b) {
              (float)(y * 0.5), (float)(dsize_rad[si] * grow),
              (float)(1.0 * fade));
     }
-    /* golden-day sparkles (v80, Boss): soft twinkling
-     * glints inside the done droplets when the whole day
-     * is complete — points come from the renderer via
-     * threads.json, so an incomplete day simply has none */
+    /* golden-day sparkles (v80, Boss; sparkle pass
+     * 2026-12-18, Boss: "let's make them sparkle!"): the
+     * v80 twinkle was one slow shared sine at half alpha --
+     * it breathed, it didn't sparkle. Now each glint has
+     * its own rate (derived from its phase), a cubed flash
+     * curve (long dim rest, brief bright peak), tapered
+     * rays, diagonal rays + a halo that only bloom near
+     * the peak, and a near-white core. Points come from
+     * the renderer via threads.json, so an incomplete day
+     * simply has none. */
     for (int i = 0; i < nsparkles; i++) {
-        double tw = 0.45 + 0.55 * (0.5 + 0.5
-                    * sin(elapsed * 1.3 + sparkles[i][3]));
-        double sz = sparkles[i][2] * 0.5 * (0.8 + 0.3 * tw);
+        double ph = sparkles[i][3];
+        double spd = 1.9 + 0.9 * sin(ph * 7.31);
+        double s = 0.5 + 0.5 * sin(elapsed * spd + ph);
+        double tw = 0.12 + 0.88 * s * s * s;
+        double sz = sparkles[i][2] * 0.5 * (0.75 + 0.55 * tw);
         double cx = sparkles[i][0] * 0.5;
         double cy = sparkles[i][1] * 0.5;
-        cairo_set_source_rgba(cr, 1.0, 0.93, 0.71, 0.5 * tw);
-        cairo_set_line_width(cr, 1.6);
+        /* halo, only near the peak */
+        if (tw > 0.45) {
+            cairo_set_source_rgba(cr, 1.0, 0.90, 0.60,
+                                  0.20 * tw * tw);
+            cairo_arc(cr, cx, cy, sz * 0.95, 0, 6.2832);
+            cairo_fill(cr);
+        }
+        /* tapered cross rays: bright inner half, faint
+         * outer half */
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_source_rgba(cr, 1.0, 0.93, 0.71, 0.38 * tw);
+        cairo_set_line_width(cr, 1.3);
         cairo_move_to(cr, cx - sz, cy);
         cairo_line_to(cr, cx + sz, cy);
         cairo_move_to(cr, cx, cy - sz);
         cairo_line_to(cr, cx, cy + sz);
         cairo_stroke(cr);
-        cairo_set_source_rgba(cr, 1.0, 0.98, 0.88, 0.75 * tw);
-        cairo_arc(cr, cx, cy, sz * 0.18, 0, 6.2832);
+        cairo_set_source_rgba(cr, 1.0, 0.96, 0.82, 0.9 * tw);
+        cairo_set_line_width(cr, 1.9);
+        cairo_move_to(cr, cx - sz * 0.45, cy);
+        cairo_line_to(cr, cx + sz * 0.45, cy);
+        cairo_move_to(cr, cx, cy - sz * 0.45);
+        cairo_line_to(cr, cx, cy + sz * 0.45);
+        cairo_stroke(cr);
+        /* diagonal rays bloom only at the peak */
+        if (tw > 0.6) {
+            double d = sz * 0.42 * tw;
+            cairo_set_source_rgba(cr, 1.0, 0.95, 0.78,
+                                  0.55 * tw);
+            cairo_set_line_width(cr, 1.2);
+            cairo_move_to(cr, cx - d, cy - d);
+            cairo_line_to(cr, cx + d, cy + d);
+            cairo_move_to(cr, cx - d, cy + d);
+            cairo_line_to(cr, cx + d, cy - d);
+            cairo_stroke(cr);
+        }
+        /* near-white core */
+        cairo_set_source_rgba(cr, 1.0, 0.99, 0.92, 0.95 * tw);
+        cairo_arc(cr, cx, cy, sz * 0.20, 0, 6.2832);
         cairo_fill(cr);
     }
     /* thread beads */
