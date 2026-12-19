@@ -6,7 +6,10 @@
  * bubbled's animated middle layer and the swaybg background.
  * The image is static between board renders (~1/min): glassd
  * polls the file's mtime and re-presents when it changes.
- * Buffer 1920x1080 + viewporter destination, the snowd trick.
+ * Buffer follows the mode (2026-12-18): native 3840x2160
+ * 1:1 normally — words and glass at true 4K — and the old
+ * 1920x1080 buffer + viewporter destination (the snowd
+ * trick) when performance mode is on.
  * If this client dies the glass simply vanishes (the bg and
  * animation remain) — boardd's composite mode is the fallback.
  */
@@ -30,8 +33,16 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 
-#define BW 1920
+#define BW 1920   /* perf-mode buffer (1080p) */
 #define BH 1080
+#define NW 3840   /* native buffer (4K) */
+#define NH 2160
+/* the buffer follows the mode (Boss, 2026-12-18: words
+ * and glass render at 4K natively; perf mode keeps the
+ * 1080p buffer). Read once at startup via perf_on() --
+ * toggling perf mode restarts the presenters, same as
+ * the surface size. */
+static int buf_w = NW, buf_h = NH;
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
@@ -127,8 +138,8 @@ static const struct wl_buffer_listener buffer_listener = {
 };
 
 static void buffer_init(struct buffer *b) {
-    int stride = BW * 4;
-    int size = stride * BH;
+    int stride = buf_w * 4;
+    int size = stride * buf_h;
     char name[64];
     snprintf(name, sizeof(name), "/glassd-%d-%d", getpid(),
              b_seq++);
@@ -146,14 +157,15 @@ static void buffer_init(struct buffer *b) {
         exit(1);
     }
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
-    b->wlbuf = wl_shm_pool_create_buffer(pool, 0, BW, BH, stride,
+    b->wlbuf = wl_shm_pool_create_buffer(pool, 0, buf_w, buf_h,
+                                         stride,
                                          WL_SHM_FORMAT_ARGB8888);
     wl_buffer_add_listener(b->wlbuf, &buffer_listener, b);
     wl_shm_pool_destroy(pool);
     close(fd);
     b->px = px;
     b->cs = cairo_image_surface_create_for_data(
-        px, CAIRO_FORMAT_ARGB32, BW, BH, stride);
+        px, CAIRO_FORMAT_ARGB32, buf_w, buf_h, stride);
     b->cr = cairo_create(b->cs);
 }
 
@@ -170,14 +182,14 @@ static void present(void) {
     int iw = cairo_image_surface_get_width(fg_img);
     int ih = cairo_image_surface_get_height(fg_img);
     cairo_save(cr);
-    cairo_scale(cr, (double)BW / iw, (double)BH / ih);
+    cairo_scale(cr, (double)buf_w / iw, (double)buf_h / ih);
     cairo_set_source_surface(cr, fg_img, 0, 0);
     cairo_paint(cr);
     cairo_restore(cr);
     cairo_surface_flush(the_buf.cs);
     the_buf.busy = true;
     wl_surface_attach(surface, the_buf.wlbuf, 0, 0);
-    wl_surface_damage_buffer(surface, 0, 0, BW, BH);
+    wl_surface_damage_buffer(surface, 0, 0, buf_w, buf_h);
     /* the frame request must ride THIS commit (bubbled's
      * order): requested after the commit, it waits on a
      * future commit a static presenter may not make for a
@@ -378,7 +390,12 @@ int main(void) {
     if (perf_on()) {
         surf_w = 1920;
         surf_h = 1080;
+        buf_w = BW;
+        buf_h = BH;
     }
+    fprintf(stderr, "glassd: surface %dx%d, buffer %dx%d%s\n",
+            surf_w, surf_h, buf_w, buf_h,
+            perf_on() ? " (perf)" : " (native 4K)");
     load_fg();
 
     struct wl_display *display = wl_display_connect(NULL);
