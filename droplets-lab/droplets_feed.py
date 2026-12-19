@@ -92,7 +92,12 @@ def build_items(outline):
             crit.add(label)
     if dish:
         if dinner.get("done"):
+            # dinner done means the whole dinner family:
+            # hub AND its menu minis together (Boss,
+            # 2026-12-18 -- the ravioli catch)
             done.add(dish)
+            for mitem in menu:
+                done.add(mitem)
         serves = dinner.get("serves") or ""
         sub = ("tonight · for two" if "Nick + Kelsie" in serves
                else "tonight")
