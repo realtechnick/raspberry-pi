@@ -440,21 +440,12 @@ def background(hour, variant="pools", t=0.0, with_underlay=True,
                         fill=(235, 242, 255, sa))
         img.alpha_composite(st)
 
-    rib = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    rd = ImageDraw.Draw(rib)
-    for (base_y, amp, col, alpha, thick) in [
-        (300, 90, (64, 224, 208), 46, 150),
-        (520, 120, (120, 230, 120), 38, 190),
-        (180, 70, (150, 130, 255), 32, 120),
-    ]:
-        pts_top, pts_bot = [], []
-        for x in range(-100, W + 101, 60):
-            yy = base_y + amp * math.sin(x / 620.0 + base_y)
-            pts_top.append((x, yy))
-            pts_bot.append((x, yy + thick))
-        rd.polygon(pts_top + pts_bot[::-1],
-                   fill=col + (int(alpha * (1 - 0.5 * dk)),))
-    img.alpha_composite(rib.filter(ImageFilter.GaussianBlur(46)))
+    # aurora ribbons: NOT drawn here anymore (Boss,
+    # 2026-12-18) -- the spec lives in RIBBONS below, the
+    # feed exports it via threads.json, and bubbled
+    # animates the bands live (soft sprites, traveling
+    # wave). The composite fallback simply goes without
+    # them; the live split board is the real surface.
 
     horizon_y = H * 0.80
     if alt > -2.5:
@@ -2231,6 +2222,17 @@ def _snow_caps(img, placed):
 DRIP_SPOTS = []
 BLOB_SPOTS = []
 COMPLETE_DAY = False
+
+# Aurora ribbon spec (Boss, 2026-12-18): (base_y, amp,
+# color, alpha, thick) in 4K space -- the sine bands that
+# used to be baked into the sky, now animated live by
+# bubbled from the threads.json export. Alpha is dimmed
+# by darkness there, as it was here: x(1 - 0.5*dk).
+RIBBONS = [
+    (300, 90, (64, 224, 208), 46, 150),
+    (520, 120, (120, 230, 120), 38, 190),
+    (180, 70, (150, 130, 255), 32, 120),
+]
 SPARKLE_SPOTS = []
 
 def drips_layer(t):
