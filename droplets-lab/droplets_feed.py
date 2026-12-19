@@ -163,6 +163,8 @@ def render_frame(outline_path, out_path, hour=None):
         sparkles=[[round(x), round(y), round(sz, 1),
                    round(ph, 2)]
                   for (x, y, sz, ph) in D.SPARKLE_SPOTS],
+        bands=[[by, amp, col[0], col[1], col[2], a, th]
+               for (by, amp, col, a, th) in D.RIBBONS],
         complete=1 if D.COMPLETE_DAY else 0,
         dk=D.darkness(hour))
     with open(out_path + ".threads_tmp.json", "w") as f:
