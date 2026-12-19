@@ -1726,7 +1726,27 @@ def render(theme="auto", wx=None, recipe=None, page=None, season=None):
         if os.path.exists(os.path.join(ddir, "split.on")):
             bg = os.path.join(ddir, "bg.png")
             if os.path.exists(bg):
-                src_file = bg
+                # wallpaper copy at 1080p (Boss, 2026-12-18):
+                # the background is diffuse sky/sun/pools
+                # with no fine detail, so swaybg gets a half-
+                # res copy and the compositor upscales it --
+                # bg.png itself stays 4K on disk for proofs
+                # and the composite fallback. Cached by
+                # mtime so the resize runs once per render.
+                wall = os.path.join(ddir, "bg_wall.png")
+                try:
+                    if (not os.path.exists(wall)
+                            or os.path.getmtime(bg)
+                            > os.path.getmtime(wall)):
+                        from PIL import Image as _Im
+                        _im = _Im.open(bg)
+                        if _im.size[0] > 1920:
+                            _im = _im.resize((1920, 1080),
+                                             _Im.LANCZOS)
+                        _im.save(wall)
+                    src_file = wall
+                except Exception:
+                    src_file = bg
         shutil.copyfile(src_file, OUT)
         return OUT
 
