@@ -1248,7 +1248,11 @@ LIME = (88, 185, 60)
 AMBER = (245, 154, 35)
 VIOLET = (139, 111, 216)
 ROSE = (232, 106, 146)
-TEAL = (31, 168, 160)
+# Kelsie's pink (Boss, 2026-12-21): her cluster was teal-green,
+# the same family as the green completion glow, so a finished
+# Kelsie droplet read as just... green on green. Pink makes
+# the green done-glow unmistakable.
+PINK = (245, 145, 195)
 
 CLUSTERS = {
     "out":      dict(color=BLUE,   anchor=(790, 830),  peak=10.5,
@@ -1267,7 +1271,7 @@ CLUSTERS = {
     # kelsie. Slate = his: steel, denim, tech.
     "nick":     dict(color=(100, 128, 155), anchor=(1920, 1730),
                      peak=21.0, sigma=2.4, floor=0.85),
-    "kelsie":   dict(color=TEAL,   anchor=(3080, 1700), peak=20.5,
+    "kelsie":   dict(color=PINK,   anchor=(3080, 1700), peak=20.5,
                      sigma=2.2, floor=0.85),
 }
 ROWS = [("out", "home", "dinner"), ("together", "nick", "kelsie")]
