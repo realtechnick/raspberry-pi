@@ -1247,7 +1247,11 @@ BLUE = (46, 155, 230)
 LIME = (88, 185, 60)
 AMBER = (245, 154, 35)
 VIOLET = (139, 111, 216)
-ROSE = (232, 106, 146)
+# Together deepened to raspberry (Boss, 2026-12-21, palette
+# audit fix A): the old rose (232,106,146) sat too close to
+# Kelsie's new pink; this value separates the two clusters
+# at a glance while the green done-pool still reads inside it.
+ROSE = (205, 70, 110)
 # Kelsie's pink (Boss, 2026-12-21): her cluster was teal-green,
 # the same family as the green completion glow, so a finished
 # Kelsie droplet read as just... green on green. Pink makes
