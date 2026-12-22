@@ -108,13 +108,24 @@ def build_items(outline):
                                kind="mini", part_of=dish))
         grade = dinner.get("grade")
         if dinner.get("done") and grade not in (None, ""):
-            # the rating heart (Boss, 2026-12-21): on a night
-            # dinner earned a grade, a dusty-rose heart hangs
-            # off the hub as one more satellite, wearing the
-            # grade as its label. Only once dinner is done —
-            # no grade, no heart; not done, no heart.
-            items.append(D._it(str(grade), "dinner", imp=0.92,
-                               kind="rating", part_of=dish))
+            # the rating droplet (Boss, 2026-12-21; tiers
+            # 2026-12-22): on a night dinner earned a grade,
+            # a verdict droplet hangs off the hub as one more
+            # satellite, wearing the grade as its label. Only
+            # once dinner is done — no grade, no droplet; not
+            # done, no droplet. The grade picks the shape:
+            # 8-10 a dusty-rose heart, 6-7 a green rounded
+            # box, 5 or lower a brown poop.
+            try:
+                gv = float(str(grade).strip())
+            except ValueError:
+                gv = 10.0
+            tier = "heart" if gv >= 8 else \
+                "box" if gv >= 6 else "poop"
+            item = D._it(str(grade), "dinner", imp=0.92,
+                         kind="rating", part_of=dish)
+            item["tier"] = tier
+            items.append(item)
     return items, done, crit
 
 
