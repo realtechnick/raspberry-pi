@@ -662,6 +662,45 @@ def _path_at(pts, cx, cy, f):
     """The same blob scaled toward its center by factor f."""
     return [(cx + (x - cx) * f, cy + (y - cy) * f) for (x, y) in pts]
 
+# The dinner rating heart (Boss, 2026-12-21): dusty rose —
+# softer and greyer than Kelsie's bubblegum pink, deeper
+# than a blush; distinct from together's raspberry too.
+DUSTY_ROSE = (208, 138, 152)
+
+def heart_points(cx, cy, R):
+    """A true parametric heart in the blob's footprint:
+    x = 16 sin^3 t, y = 13 cos t - 5 cos 2t - 2 cos 3t
+    - cos 4t, y flipped for screen space, the curve's
+    bounding box centered on (cx, cy) and scaled so its
+    long side spans 2R."""
+    raw = []
+    for i in range(121):
+        t = 2 * math.pi * i / 120
+        hx = 16 * math.sin(t) ** 3
+        hy = 13 * math.cos(t) - 5 * math.cos(2 * t) \
+            - 2 * math.cos(3 * t) - math.cos(4 * t)
+        raw.append((hx, -hy))
+    xs = [p[0] for p in raw]
+    ys = [p[1] for p in raw]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    s = 2 * R / max(x1 - x0, y1 - y0)
+    mx, my = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    return [(cx + (x - mx) * s, cy + (y - my) * s)
+            for (x, y) in raw]
+
+def _heart_glow(img, cx, cy, R):
+    """The halo Boss asked for around the rating heart:
+    two nested heart silhouettes, rose-red, blurred wide
+    so the heart sits in its own blush of light."""
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.polygon(heart_points(cx, cy, R * 1.55),
+              fill=(206, 84, 108, 44))
+    d.polygon(heart_points(cx, cy, R * 1.30),
+              fill=(216, 92, 116, 82))
+    img.alpha_composite(layer.filter(
+        ImageFilter.GaussianBlur(16)))
+
 def _resize_rgba(img, size):
     """Resize an RGBA image without the dark fringe a plain resize
     bleeds in from transparent-black pixels (PIL resamples RGB and A
@@ -675,10 +714,11 @@ def _resize_rgba(img, size):
         .convert("RGBA")
 
 def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
-                 squash=0.96, flat=False):
+                 squash=0.96, flat=False, shape="blob"):
     """Composite one glass blob onto img (img is the live canvas, so the
     backdrop crop refracts whatever is already beneath)."""
-    pts = blob_points(cx, cy, R, seed, squash)
+    pts = heart_points(cx, cy, R) if shape == "heart" \
+        else blob_points(cx, cy, R, seed, squash)
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     pad = R * 0.22
@@ -1096,18 +1136,28 @@ def _inside_blob(x, y, blobs):
     return False
 
 def draw_connection(img, p1, p2, bend=0.16, beads=True,
-                    blobs=None):
+                    blobs=None, tone="warm"):
     pts = _bezier(p1, p2, bend)
     # WARM THREAD (v64, Kelsie: the slate-and-white line read
     # too harsh — softer, diffuse, yellow). Both passes are
     # warm gold and each is blurred before compositing, so the
     # line falls off like light through water instead of
     # ending at a crisp edge.
+    # The rating heart's thread is RED (Boss, 2026-12-21):
+    # same two-pass construction, red family.
+    if tone == "red":
+        soft_cols = ((255, 70, 80, 44), (255, 120, 120, 80))
+        bold_cols = ((225, 35, 50, 70), (240, 60, 70, 160),
+                     (255, 170, 170, 130))
+    else:
+        soft_cols = ((255, 190, 90, 40), (255, 226, 155, 72))
+        bold_cols = ((255, 186, 82, 62), (255, 214, 120, 148),
+                     (255, 242, 205, 118))
     # SOFT everywhere first: a wide faint glow + a pale core.
     soft = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ds = ImageDraw.Draw(soft)
-    ds.line(pts, fill=(255, 190, 90, 40), width=15)
-    ds.line(pts, fill=(255, 226, 155, 72), width=5)
+    ds.line(pts, fill=soft_cols[0], width=15)
+    ds.line(pts, fill=soft_cols[1], width=5)
     img.alpha_composite(soft.filter(ImageFilter.GaussianBlur(5)))
     # PRESENT only OUTSIDE the bubbles: the glow travels the
     # open sky, then softens as it dives into a droplet — the
@@ -1115,9 +1165,9 @@ def draw_connection(img, p1, p2, bend=0.16, beads=True,
     # the line fades at the rim instead of cliff-cutting.
     bold = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     db = ImageDraw.Draw(bold)
-    db.line(pts, fill=(255, 186, 82, 62), width=17)
-    db.line(pts, fill=(255, 214, 120, 148), width=6)
-    db.line(pts, fill=(255, 242, 205, 118), width=2)
+    db.line(pts, fill=bold_cols[0], width=17)
+    db.line(pts, fill=bold_cols[1], width=6)
+    db.line(pts, fill=bold_cols[2], width=2)
     if blobs:
         from PIL import ImageChops
         cut = Image.new("L", (W, H), 0)
@@ -1130,6 +1180,12 @@ def draw_connection(img, p1, p2, bend=0.16, beads=True,
                                           cut))
     img.alpha_composite(bold.filter(ImageFilter.GaussianBlur(4)))
     if beads:
+        if tone == "red":
+            bead_cols = ((255, 170, 170, 115), (240, 60, 70, 60),
+                         (255, 150, 150, 170))
+        else:
+            bead_cols = ((255, 232, 170, 115), (255, 196, 96, 60),
+                         (255, 228, 160, 170))
         simple = [(b[0], b[1], b[2], b[4]) for b in blobs] \
             if blobs else None
         for t in (0.3, 0.52, 0.74):
@@ -1138,13 +1194,13 @@ def draw_connection(img, p1, p2, bend=0.16, beads=True,
             if simple and _inside_blob(x, y, simple):
                 ds2 = ImageDraw.Draw(img)
                 ds2.ellipse([x - br, y - br, x + br, y + br],
-                            outline=(255, 232, 170, 115), width=3)
+                            outline=bead_cols[0], width=3)
             else:
                 db2 = ImageDraw.Draw(img)
                 db2.ellipse([x - br - 2, y - br - 2, x + br + 2,
-                             y + br + 2], fill=(255, 196, 96, 60))
+                             y + br + 2], fill=bead_cols[1])
                 db2.ellipse([x - br, y - br, x + br, y + br],
-                            outline=(255, 228, 160, 170), width=3)
+                            outline=bead_cols[2], width=3)
 
 # ---------------------------------------------------------------- chrome
 
@@ -2367,7 +2423,9 @@ def _day_complete(specs):
         return False
     done_any = False
     for s in specs:
-        if s.get("kind") == "tomorrow":
+        if s.get("kind") in ("tomorrow", "rating"):
+            # ghosts aren't today's work; the rating heart is
+            # a verdict, not a task — neither blocks the gold.
             continue
         if s["label"] in DONE_SET:
             done_any = True
@@ -2450,8 +2508,16 @@ def render_stack(hour, variant="pools", items=None,
     blobs = [(p[3], p[4], p[5],
               _zl.crc32(p[0].encode()) % 10000, p[8])
              for p in placed]
+    spec_by_label = {s["label"]: s for s in specs}
+    rating_labels = {s["label"] for s in specs
+                     if s.get("kind") == "rating"}
+    pos2label = {(p[3], p[4]): p[0] for p in placed}
     for p1, p2 in _threads(placed, specs):
-        draw_connection(fg, p1, p2, beads=False, blobs=blobs)
+        tone = "red" if (pos2label.get(p1) in rating_labels
+                         or pos2label.get(p2) in rating_labels) \
+            else "warm"
+        draw_connection(fg, p1, p2, beads=False, blobs=blobs,
+                        tone=tone)
     if COMPLETE_DAY:
         # cohesion web (v80): within each cluster the done
         # droplets chain into one constellation, and the
@@ -2495,9 +2561,17 @@ def render_stack(hour, variant="pools", items=None,
         col = info["color"]
         if COMPLETE_DAY and is_done:
             col = mix(col, (250, 190, 90), 0.45)
+        is_rating = spec_by_label.get(label, {}).get(
+            "kind") == "rating"
+        if is_rating:
+            # the rating heart: dusty rose, halo first, then
+            # the glass heart itself (Boss, 2026-12-21)
+            col = DUSTY_ROSE
+            _heart_glow(fg, x, y, R)
         glass_bubble(fg, x, y, R, col, seed,
                      done=is_done, ghost=is_ghost, squash=squash,
-                     flat=True)
+                     flat=True,
+                     shape="heart" if is_rating else "blob")
         if label in CRIT and not is_done:
             tile, tx, ty = _status_glow_tile(
                 x, y, R, seed, squash, (240, 70, 48))
@@ -2508,7 +2582,8 @@ def render_stack(hour, variant="pools", items=None,
                 (255, 176, 66) if COMPLETE_DAY
                 else (46, 196, 104))
             fg.alpha_composite(tile, (tx, ty))
-        bubble_text(fg, x, y, R, label, sub=sub,
+        bubble_text(fg, x, y - (R * 0.05 if is_rating else 0),
+                    R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
     if COMPLETE_DAY:
         _draw_sparkles(fg, SPARKLE_SPOTS)
@@ -2560,8 +2635,14 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
     blobs = [(p[3], p[4], p[5],
               _zl2.crc32(p[0].encode()) % 10000, p[8])
              for p in placed]
+    _rating_labels = {s["label"] for s in ITEMS
+                      if s.get("kind") == "rating"}
+    _pos2label = {(p[3], p[4]): p[0] for p in placed}
     for p1, p2 in _threads(placed, ITEMS):
-        draw_connection(img, p1, p2, blobs=blobs)
+        _tone = "red" if (_pos2label.get(p1) in _rating_labels
+                          or _pos2label.get(p2)
+                          in _rating_labels) else "warm"
+        draw_connection(img, p1, p2, blobs=blobs, tone=_tone)
     if COMPLETE_DAY:
         by_label = {s["label"]: s for s in ITEMS}
         groups = {}
@@ -2592,13 +2673,20 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
     # STATUS (v75, Boss): done = green glow inside the
     # bottom, same as render_stack; no status shadows.
     import zlib
+    _spec_by_label = {s["label"]: s for s in ITEMS}
     for (label, sub, info, x, y, R, is_done, is_ghost, squash) in placed:
         seed = zlib.crc32(label.encode()) % 10000
         col = info["color"]
         if COMPLETE_DAY and is_done:
             col = mix(col, (250, 190, 90), 0.45)
+        is_rating = _spec_by_label.get(label, {}).get(
+            "kind") == "rating"
+        if is_rating:
+            col = DUSTY_ROSE
+            _heart_glow(img, x, y, R)
         glass_bubble(img, x, y, R, col, seed,
-                     done=is_done, ghost=is_ghost, squash=squash)
+                     done=is_done, ghost=is_ghost, squash=squash,
+                     shape="heart" if is_rating else "blob")
         if label in CRIT and not is_done:
             tile, tx, ty = _status_glow_tile(
                 x, y, R, seed, squash, (240, 70, 48))
@@ -2609,7 +2697,8 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
                 (255, 176, 66) if COMPLETE_DAY
                 else (46, 196, 104))
             img.alpha_composite(tile, (tx, ty))
-        bubble_text(img, x, y, R, label, sub=sub,
+        bubble_text(img, x, y - (R * 0.05 if is_rating else 0),
+                    R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
     if COMPLETE_DAY:
         _draw_sparkles(img, SPARKLE_SPOTS, t)
