@@ -106,6 +106,15 @@ def build_items(outline):
         for mitem in menu:
             items.append(D._it(mitem, "dinner", imp=0.90,
                                kind="mini", part_of=dish))
+        grade = dinner.get("grade")
+        if dinner.get("done") and grade not in (None, ""):
+            # the rating heart (Boss, 2026-12-21): on a night
+            # dinner earned a grade, a dusty-rose heart hangs
+            # off the hub as one more satellite, wearing the
+            # grade as its label. Only once dinner is done —
+            # no grade, no heart; not done, no heart.
+            items.append(D._it(str(grade), "dinner", imp=0.92,
+                               kind="rating", part_of=dish))
     return items, done, crit
 
 
