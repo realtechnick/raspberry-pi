@@ -666,6 +666,58 @@ def _path_at(pts, cx, cy, f):
 # softer and greyer than Kelsie's bubblegum pink, deeper
 # than a blush; distinct from together's raspberry too.
 DUSTY_ROSE = (208, 138, 152)
+# Rating tiers (Boss, 2026-12-22): 6-7 earns a green
+# rounded box; 5 or lower, a brown poop.
+BOX_GREEN = (104, 186, 102)
+POOP_BROWN = (122, 74, 38)
+
+def box_points(cx, cy, R, squash=0.96):
+    """A rounded box: a superellipse (exponent ~4.5) —
+    squarish sides, generously rounded corners, spanning
+    the blob's footprint."""
+    e = 2.0 / 4.5
+    pts = []
+    for i in range(121):
+        t = 2 * math.pi * i / 120
+        c, s = math.cos(t), math.sin(t)
+        x = math.copysign(abs(c) ** e, c)
+        y = math.copysign(abs(s) ** e, s)
+        pts.append((cx + R * x, cy + R * squash * y))
+    return pts
+
+def poop_points(cx, cy, R):
+    """The poop silhouette: a union of stacked ellipses —
+    three swirl tiers plus the offset curl tip — traced
+    as one outline by ray-casting from an interior point
+    (the farthest ellipse intersection per direction).
+    A width-profile polygon collapsed into a fin, and an
+    ellipse-union MASK left the sheen tracing the wrong
+    path; the ray-cast outline keeps mask, rim and sheen
+    all on the same contour (2026-12-22 proofs)."""
+    ell = [(0.00, 0.38, 0.98, 0.52), (0.03, 0.02, 0.80, 0.46),
+           (0.07, -0.31, 0.55, 0.38), (0.22, -0.56, 0.26, 0.24)]
+    ox, oy = cx + 0.05 * R, cy + 0.05 * R
+    pts = []
+    for i in range(121):
+        th = 2 * math.pi * i / 120
+        dx, dy = math.cos(th), math.sin(th)
+        best = 0.0
+        for (ex, ey, rx, ry) in ell:
+            exx, eyy = cx + ex * R, cy + ey * R
+            ux, uy = (ox - exx) / (rx * R), (oy - eyy) / (ry * R)
+            vx, vy = dx / (rx * R), dy / (ry * R)
+            a = vx * vx + vy * vy
+            b = 2 * (ux * vx + uy * vy)
+            c = ux * ux + uy * uy - 1
+            disc = b * b - 4 * a * c
+            if disc < 0:
+                continue
+            sq = math.sqrt(disc)
+            for t in ((-b + sq) / (2 * a), (-b - sq) / (2 * a)):
+                if t > best:
+                    best = t
+        pts.append((ox + best * dx, oy + best * dy))
+    return pts
 
 def heart_points(cx, cy, R):
     """A true parametric heart in the blob's footprint:
@@ -718,6 +770,8 @@ def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
     """Composite one glass blob onto img (img is the live canvas, so the
     backdrop crop refracts whatever is already beneath)."""
     pts = heart_points(cx, cy, R) if shape == "heart" \
+        else box_points(cx, cy, R, squash) if shape == "box" \
+        else poop_points(cx, cy, R) if shape == "poop" \
         else blob_points(cx, cy, R, seed, squash)
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
@@ -2510,7 +2564,8 @@ def render_stack(hour, variant="pools", items=None,
              for p in placed]
     spec_by_label = {s["label"]: s for s in specs}
     rating_labels = {s["label"] for s in specs
-                     if s.get("kind") == "rating"}
+                     if s.get("kind") == "rating"
+                     and s.get("tier", "heart") == "heart"}
     pos2label = {(p[3], p[4]): p[0] for p in placed}
     for p1, p2 in _threads(placed, specs):
         tone = "red" if (pos2label.get(p1) in rating_labels
@@ -2561,17 +2616,25 @@ def render_stack(hour, variant="pools", items=None,
         col = info["color"]
         if COMPLETE_DAY and is_done:
             col = mix(col, (250, 190, 90), 0.45)
-        is_rating = spec_by_label.get(label, {}).get(
-            "kind") == "rating"
+        spec = spec_by_label.get(label, {})
+        is_rating = spec.get("kind") == "rating"
+        tier = spec.get("tier", "heart") if is_rating else None
+        shape, text_dy = "blob", 0.0
         if is_rating:
-            # the rating heart: dusty rose, halo first, then
-            # the glass heart itself (Boss, 2026-12-21)
-            col = DUSTY_ROSE
-            _heart_glow(fg, x, y, R)
+            # the rating droplet (Boss, 2026-12-21/22): the
+            # grade picks the shape — heart, box or poop;
+            # only the heart gets the halo.
+            if tier == "box":
+                col, shape = BOX_GREEN, "box"
+            elif tier == "poop":
+                col, shape, text_dy = POOP_BROWN, "poop", R * 0.10
+            else:
+                col, shape, text_dy = DUSTY_ROSE, "heart", \
+                    -R * 0.05
+                _heart_glow(fg, x, y, R)
         glass_bubble(fg, x, y, R, col, seed,
                      done=is_done, ghost=is_ghost, squash=squash,
-                     flat=True,
-                     shape="heart" if is_rating else "blob")
+                     flat=True, shape=shape)
         if label in CRIT and not is_done:
             tile, tx, ty = _status_glow_tile(
                 x, y, R, seed, squash, (240, 70, 48))
@@ -2582,7 +2645,7 @@ def render_stack(hour, variant="pools", items=None,
                 (255, 176, 66) if COMPLETE_DAY
                 else (46, 196, 104))
             fg.alpha_composite(tile, (tx, ty))
-        bubble_text(fg, x, y - (R * 0.05 if is_rating else 0),
+        bubble_text(fg, x, y + text_dy,
                     R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
     if COMPLETE_DAY:
@@ -2636,7 +2699,8 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
               _zl2.crc32(p[0].encode()) % 10000, p[8])
              for p in placed]
     _rating_labels = {s["label"] for s in ITEMS
-                      if s.get("kind") == "rating"}
+                      if s.get("kind") == "rating"
+                      and s.get("tier", "heart") == "heart"}
     _pos2label = {(p[3], p[4]): p[0] for p in placed}
     for p1, p2 in _threads(placed, ITEMS):
         _tone = "red" if (_pos2label.get(p1) in _rating_labels
@@ -2679,14 +2743,22 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
         col = info["color"]
         if COMPLETE_DAY and is_done:
             col = mix(col, (250, 190, 90), 0.45)
-        is_rating = _spec_by_label.get(label, {}).get(
-            "kind") == "rating"
+        spec = _spec_by_label.get(label, {})
+        is_rating = spec.get("kind") == "rating"
+        tier = spec.get("tier", "heart") if is_rating else None
+        shape, text_dy = "blob", 0.0
         if is_rating:
-            col = DUSTY_ROSE
-            _heart_glow(img, x, y, R)
+            if tier == "box":
+                col, shape = BOX_GREEN, "box"
+            elif tier == "poop":
+                col, shape, text_dy = POOP_BROWN, "poop", R * 0.10
+            else:
+                col, shape, text_dy = DUSTY_ROSE, "heart", \
+                    -R * 0.05
+                _heart_glow(img, x, y, R)
         glass_bubble(img, x, y, R, col, seed,
                      done=is_done, ghost=is_ghost, squash=squash,
-                     shape="heart" if is_rating else "blob")
+                     shape=shape)
         if label in CRIT and not is_done:
             tile, tx, ty = _status_glow_tile(
                 x, y, R, seed, squash, (240, 70, 48))
@@ -2697,7 +2769,7 @@ def render(hour, variant="pools", t=0.0, weather="clear"):
                 (255, 176, 66) if COMPLETE_DAY
                 else (46, 196, 104))
             img.alpha_composite(tile, (tx, ty))
-        bubble_text(img, x, y - (R * 0.05 if is_rating else 0),
+        bubble_text(img, x, y + text_dy,
                     R, label, sub=sub,
                     done=is_done, ghost=is_ghost, squash=squash)
     if COMPLETE_DAY:
