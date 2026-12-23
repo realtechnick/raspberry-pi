@@ -85,6 +85,13 @@ static cairo_surface_t *band_sprites[MAX_BANDS];
 static double band_sprite_dk = -1.0;
 static int nblobs;
 static double dk_now = 0.0;
+/* night tint (Boss, 2026-12-22): channel scale exported by
+ * the renderer in threads.json ("tint": [r, g, b]) -- the
+ * Python layers are baked with it, and bubbled matches its
+ * aurora, discs, beads and sparkles to the same scale */
+static double ntint_r = 1.0, ntint_g = 1.0, ntint_b = 1.0;
+static double sprite_ntint[3] = {1.0, 1.0, 1.0};
+static void sprites_build(void);
 static time_t threads_mtime;
 
 static char *home_path(const char *rel) {
@@ -276,6 +283,35 @@ static void load_threads(void) {
         if (next_num(dkp + 4, &v))
             dk_now = v;
     }
+    const char *tp = strstr(buf, "\"tint\"");
+    if (tp) {
+        double v[3];
+        const char *q = tp + 6;
+        int ok = 1;
+        for (int i = 0; i < 3; i++) {
+            q = next_num(q, &v[i]);
+            if (!q) {
+                ok = 0;
+                break;
+            }
+        }
+        if (ok) {
+            ntint_r = v[0];
+            ntint_g = v[1];
+            ntint_b = v[2];
+        }
+    }
+    /* the tint moved: rebuild the pre-rendered sprites in
+     * the new scale and force the aurora sprites to follow */
+    if (fabs(ntint_r - sprite_ntint[0]) > 0.01
+        || fabs(ntint_g - sprite_ntint[1]) > 0.01
+        || fabs(ntint_b - sprite_ntint[2]) > 0.01) {
+        sprites_build();
+        sprite_ntint[0] = ntint_r;
+        sprite_ntint[1] = ntint_g;
+        sprite_ntint[2] = ntint_b;
+        band_sprite_dk = -1.0;
+    }
     fprintf(stderr, "bubbled: threads.json: %d threads, "
             "%d blobs, dk %.2f\n", nthreads, nblobs, dk_now);
 }
@@ -338,34 +374,36 @@ static cairo_surface_t *dsprites[4][NDSIZES];
 static cairo_surface_t *bead_out, *bead_in;
 #define BEAD_R 18
 
-static void disc_sprites_init(void) {
+static void sprites_build(void) {
     for (int t = 0; t < 4; t++) {
         for (int i = 0; i < NDSIZES; i++) {
+            if (dsprites[t][i])
+                cairo_surface_destroy(dsprites[t][i]);
             int R = dsize_rad[i], S = 2 * R + 4;
             cairo_surface_t *s = cairo_image_surface_create(
                 CAIRO_FORMAT_ARGB32, S, S);
             cairo_t *c = cairo_create(s);
             float cx = S / 2.0f, cy = S / 2.0f;
+            double tr = tint_rgb[t][0] * ntint_r;
+            double tg = tint_rgb[t][1] * ntint_g;
+            double tb = tint_rgb[t][2] * ntint_b;
             cairo_pattern_t *g = cairo_pattern_create_radial(
                 cx, cy, R * 0.1, cx, cy, R);
             cairo_pattern_add_color_stop_rgba(
-                g, 0.0, tint_rgb[t][0], tint_rgb[t][1],
-                tint_rgb[t][2], 0.16);
+                g, 0.0, tr, tg, tb, 0.16);
             cairo_pattern_add_color_stop_rgba(
-                g, 0.75, tint_rgb[t][0], tint_rgb[t][1],
-                tint_rgb[t][2], 0.13);
+                g, 0.75, tr, tg, tb, 0.13);
             cairo_pattern_add_color_stop_rgba(
-                g, 0.97, tint_rgb[t][0], tint_rgb[t][1],
-                tint_rgb[t][2], 0.05);
+                g, 0.97, tr, tg, tb, 0.05);
             cairo_pattern_add_color_stop_rgba(
-                g, 1.0, tint_rgb[t][0], tint_rgb[t][1],
-                tint_rgb[t][2], 0.0);
+                g, 1.0, tr, tg, tb, 0.0);
             cairo_set_source(c, g);
             cairo_arc(c, cx, cy, R, 0, 6.2832f);
             cairo_fill(c);
             cairo_pattern_destroy(g);
             /* rim of light */
-            cairo_set_source_rgba(c, 1, 1, 1, 0.55);
+            cairo_set_source_rgba(c, ntint_r, ntint_g, ntint_b,
+                                  0.55);
             cairo_set_line_width(c, 2.2);
             cairo_arc(c, cx, cy, R * 0.965, 0, 6.2832f);
             cairo_stroke(c);
@@ -373,9 +411,11 @@ static void disc_sprites_init(void) {
             cairo_pattern_t *g2 = cairo_pattern_create_radial(
                 cx, cy - R * 0.55f, 2, cx, cy - R * 0.55f,
                 R * 0.62f);
-            cairo_pattern_add_color_stop_rgba(g2, 0, 1, 1, 1,
+            cairo_pattern_add_color_stop_rgba(g2, 0, ntint_r,
+                                              ntint_g, ntint_b,
                                               0.30);
-            cairo_pattern_add_color_stop_rgba(g2, 1, 1, 1, 1,
+            cairo_pattern_add_color_stop_rgba(g2, 1, ntint_r,
+                                              ntint_g, ntint_b,
                                               0.0);
             cairo_set_source(c, g2);
             cairo_arc(c, cx, cy - R * 0.55f, R * 0.62f, 0,
@@ -395,22 +435,31 @@ static void disc_sprites_init(void) {
      * lemon turned down, for beads crossing a droplet. */
     {
         int S = 2 * BEAD_R + 4;
+        if (bead_out)
+            cairo_surface_destroy(bead_out);
+        if (bead_in)
+            cairo_surface_destroy(bead_in);
         bead_out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                               S, S);
         cairo_t *c = cairo_create(bead_out);
         float cx = S / 2.0f, cy = S / 2.0f;
         cairo_pattern_t *g = cairo_pattern_create_radial(
             cx, cy, 0, cx, cy, BEAD_R);
-        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.94,
-                                          0.43, 0.95);
-        cairo_pattern_add_color_stop_rgba(g, 0.30, 1.0, 0.90,
-                                          0.32, 0.72);
-        cairo_pattern_add_color_stop_rgba(g, 0.55, 1.0, 0.84,
-                                          0.20, 0.42);
-        cairo_pattern_add_color_stop_rgba(g, 0.80, 0.99, 0.76,
-                                          0.12, 0.16);
-        cairo_pattern_add_color_stop_rgba(g, 1.0, 0.96, 0.68,
-                                          0.10, 0.0);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, ntint_r,
+                                          0.94 * ntint_g,
+                                          0.43 * ntint_b, 0.95);
+        cairo_pattern_add_color_stop_rgba(g, 0.30, ntint_r,
+                                          0.90 * ntint_g,
+                                          0.32 * ntint_b, 0.72);
+        cairo_pattern_add_color_stop_rgba(g, 0.55, ntint_r,
+                                          0.84 * ntint_g,
+                                          0.20 * ntint_b, 0.42);
+        cairo_pattern_add_color_stop_rgba(g, 0.80, 0.99 * ntint_r,
+                                          0.76 * ntint_g,
+                                          0.12 * ntint_b, 0.16);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, 0.96 * ntint_r,
+                                          0.68 * ntint_g,
+                                          0.10 * ntint_b, 0.0);
         cairo_set_source(c, g);
         cairo_arc(c, cx, cy, BEAD_R, 0, 6.2832f);
         cairo_fill(c);
@@ -423,12 +472,15 @@ static void disc_sprites_init(void) {
         c = cairo_create(bead_in);
         g = cairo_pattern_create_radial(cx, cy, 0, cx, cy,
                                         BEAD_R * 0.85f);
-        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 0.94,
-                                          0.43, 0.50);
-        cairo_pattern_add_color_stop_rgba(g, 0.45, 1.0, 0.86,
-                                          0.24, 0.26);
-        cairo_pattern_add_color_stop_rgba(g, 1.0, 0.96, 0.68,
-                                          0.10, 0.0);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, ntint_r,
+                                          0.94 * ntint_g,
+                                          0.43 * ntint_b, 0.50);
+        cairo_pattern_add_color_stop_rgba(g, 0.45, ntint_r,
+                                          0.86 * ntint_g,
+                                          0.24 * ntint_b, 0.26);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, 0.96 * ntint_r,
+                                          0.68 * ntint_g,
+                                          0.10 * ntint_b, 0.0);
         cairo_set_source(c, g);
         cairo_arc(c, cx, cy, BEAD_R * 0.85f, 0, 6.2832f);
         cairo_fill(c);
@@ -543,9 +595,9 @@ static void band_sprites_build(void) {
         cairo_t *c = cairo_create(s);
         double thick_h = bands[i][6] * 0.5;
         double a = bands[i][5] / 255.0 * dim;
-        double r = bands[i][2] / 255.0;
-        double gcol = bands[i][3] / 255.0;
-        double bcol = bands[i][4] / 255.0;
+        double r = bands[i][2] / 255.0 * ntint_r;
+        double gcol = bands[i][3] / 255.0 * ntint_g;
+        double bcol = bands[i][4] / 255.0 * ntint_b;
         cairo_pattern_t *g = cairo_pattern_create_linear(
             0, 0, 0, h);
         cairo_pattern_add_color_stop_rgba(g, 0.0, r, gcol,
@@ -662,22 +714,24 @@ static void buffer_draw(struct buffer *b) {
         double cy = sparkles[i][1] * 0.5;
         /* halo, only near the peak */
         if (tw > 0.45) {
-            cairo_set_source_rgba(cr, 1.0, 0.90, 0.60,
-                                  0.20 * tw * tw);
+            cairo_set_source_rgba(cr, ntint_r, 0.90 * ntint_g,
+                                  0.60 * ntint_b, 0.20 * tw * tw);
             cairo_arc(cr, cx, cy, sz * 0.95, 0, 6.2832);
             cairo_fill(cr);
         }
         /* tapered cross rays: bright inner half, faint
          * outer half */
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        cairo_set_source_rgba(cr, 1.0, 0.93, 0.71, 0.38 * tw);
+        cairo_set_source_rgba(cr, ntint_r, 0.93 * ntint_g,
+                              0.71 * ntint_b, 0.38 * tw);
         cairo_set_line_width(cr, 1.3);
         cairo_move_to(cr, cx - sz, cy);
         cairo_line_to(cr, cx + sz, cy);
         cairo_move_to(cr, cx, cy - sz);
         cairo_line_to(cr, cx, cy + sz);
         cairo_stroke(cr);
-        cairo_set_source_rgba(cr, 1.0, 0.96, 0.82, 0.9 * tw);
+        cairo_set_source_rgba(cr, ntint_r, 0.96 * ntint_g,
+                              0.82 * ntint_b, 0.9 * tw);
         cairo_set_line_width(cr, 1.9);
         cairo_move_to(cr, cx - sz * 0.45, cy);
         cairo_line_to(cr, cx + sz * 0.45, cy);
@@ -687,8 +741,8 @@ static void buffer_draw(struct buffer *b) {
         /* diagonal rays bloom only at the peak */
         if (tw > 0.6) {
             double d = sz * 0.42 * tw;
-            cairo_set_source_rgba(cr, 1.0, 0.95, 0.78,
-                                  0.55 * tw);
+            cairo_set_source_rgba(cr, ntint_r, 0.95 * ntint_g,
+                                  0.78 * ntint_b, 0.55 * tw);
             cairo_set_line_width(cr, 1.2);
             cairo_move_to(cr, cx - d, cy - d);
             cairo_line_to(cr, cx + d, cy + d);
@@ -697,7 +751,8 @@ static void buffer_draw(struct buffer *b) {
             cairo_stroke(cr);
         }
         /* near-white core */
-        cairo_set_source_rgba(cr, 1.0, 0.99, 0.92, 0.95 * tw);
+        cairo_set_source_rgba(cr, ntint_r, 0.99 * ntint_g,
+                              0.92 * ntint_b, 0.95 * tw);
         cairo_arc(cr, cx, cy, sz * 0.20, 0, 6.2832);
         cairo_fill(cr);
     }
@@ -1007,7 +1062,7 @@ int main(void) {
         surf_h = 1080;
     }
     discs_init();
-    disc_sprites_init();
+    sprites_build();
     load_threads();
 
     struct wl_display *display = wl_display_connect(NULL);
