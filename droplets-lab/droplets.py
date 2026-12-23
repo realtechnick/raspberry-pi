@@ -270,6 +270,51 @@ def darkness(hour):
     t = max(0.0, min(1.0, (2.0 - sun_alt(hour)) / 13.0))
     return t * t * (3 - 2 * t)
 
+# Night tint (Boss, 2026-12-22): the panel has a cool cast, so
+# the whole droplets scene warms after dark. wlsunset cannot do
+# this -- the vc4 KMS driver rejects its gamma ramps (proven
+# 2026-11-29, see board.py) -- so the tint is baked into the
+# render itself. Boss's rule: the tint starts moving at sunset,
+# lands at the full deep scale by 19:00, holds through the
+# night, ramps out over the last hour before sunrise, and stays
+# off all day (no tint in the AM). The deep scale is the classic
+# board's night tint.
+TINT_DEEP = (1.00, 0.68, 0.44)
+
+def _smooth01(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
+
+def night_tint(hour):
+    """(f, (sr, sg, sb)) at a decimal hour: f is the tint
+    strength 0..1; the scale lerps (1, 1, 1) -> TINT_DEEP."""
+    h = hour % 24.0
+    if h >= H_SS:
+        # evening: ramp in from sunset, full by 19:00 (or, when
+        # sunset falls after 19:00, 45 min after sunset)
+        full_by = 19.0 if H_SS < 19.0 else H_SS + 0.75
+        f = _smooth01((h - H_SS) / max(0.05, full_by - H_SS))
+    elif h < H_SR:
+        # small hours: hold, then out over the last hour
+        # before sunrise
+        f = _smooth01((H_SR - h) / 1.0)
+    else:
+        f = 0.0
+    return f, tuple(1.0 + (d - 1.0) * f for d in TINT_DEEP)
+
+def apply_tint(img, scale):
+    """Channel-scale an image by (sr, sg, sb) via per-channel
+    LUTs. Alpha, if any, passes through untouched."""
+    sr, sg, sb = scale
+    if sr == 1.0 and sg == 1.0 and sb == 1.0:
+        return img
+    luts = [[min(255, int(round(i * s))) for i in range(256)]
+            for s in (sr, sg, sb)]
+    bands = img.split()
+    out = [bands[0].point(luts[0]), bands[1].point(luts[1]),
+           bands[2].point(luts[2])] + list(bands[3:])
+    return Image.merge(img.mode, out)
+
 def fmt_time(h):
     h = h % 24
     hh = int(h)
