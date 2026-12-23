@@ -159,6 +159,11 @@ def render_frame(outline_path, out_path, hour=None):
     D.DAY_SUB = now.strftime("%B ") + _ordinal(now.day)
     stack = D.render_stack(hour, items=items, weather=weather)
     frame = D.stack_frame(hour, 3.0, stack=stack)
+    # Night tint (Boss, 2026-12-22): baked into every layer --
+    # composite, bg, fg -- and exported so bubbled can match
+    # its aurora, beads and sparkles to the same scale.
+    tf, tscale = D.night_tint(hour)
+    frame = D.apply_tint(frame, tscale)
     frame.convert("RGB").save(out_path)
     # production split for the live layers (v63): bg.png is what
     # swaybg shows in split mode, fg.png is glassd's glass, and
@@ -167,6 +172,8 @@ def render_frame(outline_path, out_path, hour=None):
     # never read a half-written file.
     split_dir = os.path.dirname(os.path.abspath(out_path))
     bg, fg = stack
+    bg = D.apply_tint(bg, tscale)
+    fg = D.apply_tint(fg, tscale)
     bg.convert("RGB").save(out_path + ".bg_tmp.png")
     os.replace(out_path + ".bg_tmp.png",
                os.path.join(split_dir, "bg.png"))
@@ -186,13 +193,15 @@ def render_frame(outline_path, out_path, hour=None):
         bands=[[by, amp, col[0], col[1], col[2], a, th]
                for (by, amp, col, a, th) in D.RIBBONS],
         complete=1 if D.COMPLETE_DAY else 0,
-        dk=D.darkness(hour))
+        dk=D.darkness(hour),
+        tint=[round(x, 3) for x in tscale])
     with open(out_path + ".threads_tmp.json", "w") as f:
         json.dump(data, f)
     os.replace(out_path + ".threads_tmp.json",
                os.path.join(split_dir, "threads.json"))
     print(f"items={len(items)} done={len(done)} crit={len(crit)} "
-          f"weather={weather} hour={hour:.2f} -> {out_path}")
+          f"weather={weather} hour={hour:.2f} tint={tf:.2f} "
+          f"-> {out_path}")
 
 
 def main():
