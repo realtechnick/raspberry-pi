@@ -1598,8 +1598,19 @@ def _layout(hour, items):
     # the family it carries: never smaller than 1.12x its
     # largest mini, and it carries triple mass in the
     # relaxation, so the ring settles around the meal.
+    # a node with minis of its own is a hub for ring purposes,
+    # dinner or not (2026-12-24: a pack put Lunch break as
+    # part_of Sort craft room -- the layout only knew dinner
+    # hubs and crashed on the schedule hub)
+    mini_targets = {nd["spec"]["part_of"] for nd in nodes
+                    if nd["spec"]["part_of"]}
+
+    def _is_hub(nd):
+        return (nd["spec"]["kind"] == "hub"
+                or nd["spec"]["label"] in mini_targets)
+
     for nd in nodes:
-        if nd["spec"]["kind"] == "hub":
+        if _is_hub(nd):
             fam = [m for m in nodes
                    if m["spec"]["part_of"] == nd["spec"]["label"]]
             if fam:
@@ -1609,8 +1620,7 @@ def _layout(hour, items):
                     nd["squash"] = choose_squash(
                         scratch, nd["spec"]["label"], nd["R"],
                         nd["spec"]["sub"])
-        nd["mass"] = nd["R"] * (3.0 if nd["spec"]["kind"] == "hub"
-                                else 1.0)
+        nd["mass"] = nd["R"] * (3.0 if _is_hub(nd) else 1.0)
     # tomorrow's ghost (v61, Boss): it must read as LATER and
     # LESSER than tonight — capped at 0.78x the hub and parked
     # on the hub's right (time flows left to right) via the
@@ -1660,7 +1670,7 @@ def _layout(hour, items):
         by_cl.setdefault(nd["spec"]["cluster"], []).append(nd)
     for key, group in by_cl.items():
         group.sort(key=lambda nd: (
-            nd["spec"]["kind"] != "hub",
+            not _is_hub(nd),
             zlib.crc32(nd["spec"]["label"].encode())))
         ax, ay = anchors[key]
         for k, nd in enumerate(group):
@@ -1674,7 +1684,7 @@ def _layout(hour, items):
                 nd["x"] = ax + rad * math.cos(ang)
                 nd["y"] = ay + rad * math.sin(ang) * 0.82
     hubs = {nd["spec"]["label"]: nd for nd in nodes
-            if nd["spec"]["kind"] == "hub"}
+            if _is_hub(nd)}
     minis = [nd for nd in nodes
              if nd["spec"]["part_of"] or nd.get("ring_of")]
     ring_ang, seen = {}, {}
