@@ -1,0 +1,6 @@
+[Unit]
+Description=Mirror the droplet board frame to the phone Space bucket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/board/board_sync.py
