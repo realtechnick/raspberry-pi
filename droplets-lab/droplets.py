@@ -856,7 +856,7 @@ def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
     back = img.crop((sx0, sy0, sx1, sy1)).resize((TW, TH), Image.BICUBIC)
     back = back.filter(ImageFilter.GaussianBlur(1.1 * SS))
     from PIL import ImageEnhance
-    back = ImageEnhance.Color(back.convert("RGB")).enhance(1.22) \
+    back = ImageEnhance.Color(back.convert("RGB")).enhance(1.30) \
         .convert("RGBA")
     # alpha_composite, NOT paste: paste-with-mask blends the source
     # RGB toward transparent black across the mask's soft fringe,
