@@ -796,7 +796,9 @@ static const float WX_CLOUD_A[3] = {150 / 255.0f, 165 / 255.0f,
  * still paid pixman's upscale on every blit. Full-size
  * storage makes the per-frame blits 1:1 copies. */
 #define CBAND_W 2048 /* screen px; tiles horizontally */
-#define CBAND_H 600  /* screen px */
+#define CBAND_H 416  /* screen px (trimmed: the deck's
+                        lower third was transparent and
+                        still cost composite time) */
 #define CBAND_S 1.0  /* stored scale (1:1 blits) */
 static cairo_surface_t *cloud_band;
 static char cloud_built_wx[16] = "";
@@ -825,8 +827,8 @@ static void cloud_band_build(void) {
         for (int i = 0; i < 26; i++) {
             uint32_t sd = (uint32_t)(pass * 13 + 5);
             float cx = hunif(sd, (uint32_t)i) * CBAND_W;
-            float cy = (pass ? 120 : 190)
-                       + hunif(sd, (uint32_t)(i + 20)) * 150;
+            float cy = (pass ? 84 : 132)
+                       + hunif(sd, (uint32_t)(i + 20)) * 104;
             float rx = 170 + hunif(sd, (uint32_t)(i + 40))
                        * 220;
             float ry = rx * 0.36f;
@@ -892,26 +894,36 @@ static void wx_draw(cairo_t *cr) {
     }
     double pa = 1.0 - 0.30 * dk_now;
     if (wi == 1) {
-        /* rain streaks (droplets.py: (198,220,242) a84,
-         * len 52-96, speed 760-1080, slant -0.12 — 4K) */
+        /* rain streaks: at this layer's ~15 fps the PIL
+         * spec's fall speed strobes — each streak jumps
+         * its own length per frame and reads as static.
+         * Slowed ~45% and drawn with a trailing ghost
+         * (temporal smear) so the fall reads as motion
+         * (Boss: "doesn't look convincing", 2026-12-28).
+         * (198,220,242), len 30-52, speed 200-290. */
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_width(cr, 1.5);
-        cairo_set_source_rgba(cr, 0.776 * ntint_r,
-                              0.863 * ntint_g, 0.949 * ntint_b,
-                              0.33 * pa);
-        cairo_new_path(cr);
-        for (int i = 0; i < NRAIN; i++) {
-            float x0 = hunif((uint32_t)i, 11) * (BW + 150);
-            float y0 = hunif((uint32_t)i, 12) * (BH + 120);
-            float len = 26 + hunif((uint32_t)i, 13) * 22;
-            float spd = 380 + hunif((uint32_t)i, 14) * 160;
-            double y = fmod(y0 + elapsed * spd, BH + 120.0)
-                       - 60;
-            double x = x0 - y * 0.12;
-            cairo_move_to(cr, x, y);
-            cairo_line_to(cr, x - len * 0.22, y + len);
+        for (int pass = 0; pass < 2; pass++) {
+            cairo_set_source_rgba(
+                cr, 0.776 * ntint_r, 0.863 * ntint_g,
+                0.949 * ntint_b,
+                (pass ? 0.33 : 0.14) * pa);
+            cairo_new_path(cr);
+            for (int i = 0; i < NRAIN; i++) {
+                float x0 = hunif((uint32_t)i, 11) * (BW + 150);
+                float y0 = hunif((uint32_t)i, 12) * (BH + 120);
+                float len = 30 + hunif((uint32_t)i, 13) * 22;
+                float spd = 200 + hunif((uint32_t)i, 14) * 90;
+                double y = fmod(y0 + elapsed * spd,
+                                BH + 120.0) - 60;
+                double x = x0 - y * 0.12;
+                if (pass == 0)
+                    y -= len * 0.6;
+                cairo_move_to(cr, x, y);
+                cairo_line_to(cr, x - len * 0.22, y + len);
+            }
+            cairo_stroke(cr);
         }
-        cairo_stroke(cr);
         /* drips off the droplets (drips_layer, verbatim
          * timing): a bead gathers at the bottom rim,
          * swells, runs off and falls away */
@@ -1012,6 +1024,10 @@ static void buffer_draw(struct buffer *b) {
     double fade = 1.0 - 0.30 * dk_now - 0.45 * dk_now * dk_now;
     double grow = 1.0 + 0.45 * dk_now;
     double hr = hour_now();
+    /* the floating bubbles are a CLEAR-sky layer (Boss,
+     * 2026-12-28): under any weather they stand down —
+     * the sky is busy enough, and it buys frame time */
+    if (wx_idx() < 0) {
     /* underlay discs (4K model space -> buffer space x0.5) */
     for (int i = 0; i < NDISCS; i++) {
         struct disc *d = &discs[i];
@@ -1049,6 +1065,7 @@ static void buffer_draw(struct buffer *b) {
              (float)(y * 0.5), (float)(dsize_rad[si] * grow),
              (float)(1.0 * fade));
     }
+    } /* wx_idx() < 0: bubbles stand down under weather */
     stg_ms[1] += stg_mark(&sm);
     /* weather (Boss, 2026-12-28): above the underlay,
      * below the glass — stack_frame's order. Clouds drift,
