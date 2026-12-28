@@ -1239,7 +1239,12 @@ static void destroy_surface(void) {
 }
 
 static int surf_w = 3840, surf_h = 2160;
-static int perf_on(void) {
+/* ~/board/perf_mode picks the output class (set_perf.sh):
+ * "1080p" = 1, "1440p" = 2, anything else/absent = 0
+ * (native 4K). surf_w/h are the viewport destination —
+ * they must match the sway output mode or the surface
+ * center-crops (the 1440p lesson, 2026-12-28). */
+static int perf_mode(void) {
     char path[256], buf[64] = "";
     snprintf(path, sizeof(path), "%s/board/perf_mode",
              getenv("HOME"));
@@ -1249,8 +1254,13 @@ static int perf_on(void) {
             buf[0] = 0;
         fclose(f);
     }
-    return strncmp(buf, "1080p", 5) == 0;
+    if (strncmp(buf, "1080p", 5) == 0)
+        return 1;
+    if (strncmp(buf, "1440p", 5) == 0)
+        return 2;
+    return 0;
 }
+static int perf_on(void) { return perf_mode() == 1; }
 
 static void create_surface(void) {
     surface = wl_compositor_create_surface(compositor);
@@ -1377,9 +1387,12 @@ int main(void) {
         if (strncmp(buf, "droplets", 8) != 0)
             return 0;
     }
-    if (perf_on()) {
+    if (perf_mode() == 1) {
         surf_w = 1920;
         surf_h = 1080;
+    } else if (perf_mode() == 2) {
+        surf_w = 2560;
+        surf_h = 1440;
     }
     discs_init();
     sprites_build();
