@@ -785,15 +785,15 @@ static const float WX_CLOUD[3][2][3] = {
 static const float WX_CLOUD_A[3] = {150 / 255.0f, 165 / 255.0f,
                                     138 / 255.0f};
 /* The cloud deck is ONE wide band sprite, built once per
- * condition/tint and scrolled by re-blitting it twice a
- * frame. The first cut blitted 18 large soft sprites per
- * frame and took the daemon to ~4 fps (Boss's eyes,
- * 2026-12-28): pixman scaling ate the whole frame budget.
- * The band is stored half-scale — clouds are soft, the 2x
- * upscale is invisible, and the blit cost quarters. */
+ * condition/tint at full size and scrolled by re-blitting
+ * it twice a frame. Two earlier cuts failed on cost
+ * (Boss's eyes, 2026-12-28): 18 large soft sprites
+ * re-scaled per frame ran ~4 fps, and a half-scale band
+ * still paid pixman's upscale on every blit. Full-size
+ * storage makes the per-frame blits 1:1 copies. */
 #define CBAND_W 2048 /* screen px; tiles horizontally */
 #define CBAND_H 600  /* screen px */
-#define CBAND_S 0.5  /* stored scale */
+#define CBAND_S 1.0  /* stored scale (1:1 blits) */
 static cairo_surface_t *cloud_band;
 static char cloud_built_wx[16] = "";
 static double cloud_built_tint[3] = {-1, -1, -1};
@@ -974,12 +974,29 @@ static void wx_draw(cairo_t *cr) {
     }
 }
 
+/* per-stage draw costs (ms), averaged into the fps line:
+ * bands, underlay, weather, rest — measured 2026-12-28
+ * after Boss called the rain frame rate unconvincing */
+static double stg_ms[4];
+static int stg_n;
+static double stg_mark(struct timespec *prev) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    double d = (now.tv_sec - prev->tv_sec) * 1000.0
+               + (now.tv_nsec - prev->tv_nsec) / 1e6;
+    *prev = now;
+    return d;
+}
+
 static void buffer_draw(struct buffer *b) {
+    struct timespec sm;
+    clock_gettime(CLOCK_MONOTONIC, &sm);
     memset(b->px, 0, (size_t)BW * BH * 4);
     cairo_t *cr = b->cr;
     /* aurora bands first: the back of this layer, as they
      * were the back of the static sky */
     bands_draw(cr);
+    stg_ms[0] += stg_mark(&sm);
     /* night bokeh (Boss, Dec 17): as darkness deepens the
      * discs fade hard and swell — bigger, fainter, softer
      * reads as out-of-focus bokeh instead of distinct
@@ -1024,10 +1041,12 @@ static void buffer_draw(struct buffer *b) {
              (float)(y * 0.5), (float)(dsize_rad[si] * grow),
              (float)(1.0 * fade));
     }
+    stg_ms[1] += stg_mark(&sm);
     /* weather (Boss, 2026-12-28): above the underlay,
      * below the glass — stack_frame's order. Clouds drift,
      * rain streaks + drips, snow falls; clear = no-op. */
     wx_draw(cr);
+    stg_ms[2] += stg_mark(&sm);
     /* golden-day sparkles (v80, Boss; sparkle pass
      * 2026-12-18, Boss: "let's make them sparkle!"): the
      * v80 twinkle was one slow shared sine at half alpha --
@@ -1123,6 +1142,8 @@ static void buffer_draw(struct buffer *b) {
                  (float)a);
         }
     }
+    stg_ms[3] += stg_mark(&sm);
+    stg_n++;
     cairo_surface_flush(b->cs);
     wl_surface_damage_buffer(surface, 0, 0, BW, BH);
 }
@@ -1162,14 +1183,21 @@ static void frame_done(void *data, struct wl_callback *cb,
     frame_count++;
     if (ms - fps_start_ms >= 5000 && fps_start_ms) {
         fprintf(stderr, "bubbled: %.1f fps, draw %.1f ms, "
-                "skips %d\n",
+                "skips %d (bands %.0f, und %.0f, wx %.0f, "
+                "rest %.0f)\n",
                 frame_count * 1000.0 / (ms - fps_start_ms),
                 draw_ms_count ? draw_ms_total / draw_ms_count : 0,
-                skip_count);
+                skip_count,
+                stg_n ? stg_ms[0] / stg_n : 0,
+                stg_n ? stg_ms[1] / stg_n : 0,
+                stg_n ? stg_ms[2] / stg_n : 0,
+                stg_n ? stg_ms[3] / stg_n : 0);
         frame_count = 0;
         draw_ms_total = 0;
         draw_ms_count = 0;
         skip_count = 0;
+        memset(stg_ms, 0, sizeof(stg_ms));
+        stg_n = 0;
         fps_start_ms = ms;
     }
     if (!fps_start_ms)
