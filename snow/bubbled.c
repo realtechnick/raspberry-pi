@@ -732,14 +732,18 @@ static void bands_draw(cairo_t *cr) {
     for (int i = 0; i < nbands; i++) {
         double spd = band_speeds[i % 3];
         int h = band_sprite_h(i);
-        for (int sx = 0; sx < BW; sx += 24) {
+        /* 48 px slices at integer dy (was 24 px slices at
+         * fractional offsets: 240 resampled clip-paints,
+         * ~25 ms a frame. The bands' 26 px feathering
+         * hides the wider, quantized steps completely.) */
+        for (int sx = 0; sx < BW; sx += 48) {
             double x4k = sx * 2.0;
             double top4k = bands[i][0] + bands[i][1]
                 * sin(x4k / 620.0 + bands[i][0]
                       + elapsed * spd);
-            double dy = top4k * 0.5 - BAND_M;
+            double dy = floor(top4k * 0.5 - BAND_M + 0.5);
             cairo_save(cr);
-            cairo_rectangle(cr, sx, dy, 24, h);
+            cairo_rectangle(cr, sx, dy, 48, h);
             cairo_clip(cr);
             cairo_set_source_surface(cr, band_sprites[i],
                                      0, dy);
@@ -872,7 +876,11 @@ static void wx_draw(cairo_t *cr) {
         cloud_band_build();
     double ca = WX_CLOUD_A[wi] * (1.0 - 0.40 * dk_now);
     if (cloud_band) {
-        double off = fmod(elapsed * 3.5, CBAND_W);
+        /* integer offset: a fractional translate knocks
+         * pixman off its 1:1 copy path into full bilinear
+         * resampling of the band — measured 41 ms vs the
+         * ~8 ms the copy costs (2026-12-28) */
+        double off = floor(fmod(elapsed * 3.5, CBAND_W));
         for (int rep = 0; rep < 2; rep++) {
             cairo_save(cr);
             cairo_translate(cr, -off + rep * CBAND_W, 0);
