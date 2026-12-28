@@ -35,13 +35,15 @@
 
 #define BW 1920   /* perf-mode buffer (1080p) */
 #define BH 1080
+#define MW 2560   /* mid-mode buffer (1440p) */
+#define MH 1440
 #define NW 3840   /* native buffer (4K) */
 #define NH 2160
 /* the buffer follows the mode (Boss, 2026-12-18: words
  * and glass render at 4K natively; perf mode keeps the
- * 1080p buffer). Read once at startup via perf_on() --
- * toggling perf mode restarts the presenters, same as
- * the surface size. */
+ * 1080p buffer; 1440p mid mode added 2026-12-28). Read
+ * once at startup via perf_mode() — toggling the mode
+ * restarts the presenters, same as the surface size. */
 static int buf_w = NW, buf_h = NH;
 
 static struct wl_compositor *compositor;
@@ -262,7 +264,12 @@ static void destroy_surface(void) {
 }
 
 static int surf_w = 3840, surf_h = 2160;
-static int perf_on(void) {
+/* ~/board/perf_mode picks the output class (set_perf.sh):
+ * "1080p" = 1, "1440p" = 2, anything else/absent = 0
+ * (native 4K). surf_w/h are the viewport destination —
+ * they must match the sway output mode or the surface
+ * center-crops (the 1440p lesson, 2026-12-28). */
+static int perf_mode(void) {
     char path[256], buf[64] = "";
     snprintf(path, sizeof(path), "%s/board/perf_mode",
              getenv("HOME"));
@@ -272,8 +279,13 @@ static int perf_on(void) {
             buf[0] = 0;
         fclose(f);
     }
-    return strncmp(buf, "1080p", 5) == 0;
+    if (strncmp(buf, "1080p", 5) == 0)
+        return 1;
+    if (strncmp(buf, "1440p", 5) == 0)
+        return 2;
+    return 0;
 }
+static int perf_on(void) { return perf_mode() == 1; }
 
 static void create_surface(void) {
     surface = wl_compositor_create_surface(compositor);
@@ -400,15 +412,22 @@ int main(void) {
         if (strncmp(buf, "droplets", 8) != 0)
             return 0;
     }
-    if (perf_on()) {
+    if (perf_mode() == 1) {
         surf_w = 1920;
         surf_h = 1080;
         buf_w = BW;
         buf_h = BH;
+    } else if (perf_mode() == 2) {
+        surf_w = 2560;
+        surf_h = 1440;
+        buf_w = MW;
+        buf_h = MH;
     }
     fprintf(stderr, "glassd: surface %dx%d, buffer %dx%d%s\n",
             surf_w, surf_h, buf_w, buf_h,
-            perf_on() ? " (perf)" : " (native 4K)");
+            perf_mode() == 1 ? " (perf)"
+            : perf_mode() == 2 ? " (mid 1440p)"
+            : " (native 4K)");
     load_fg();
 
     struct wl_display *display = wl_display_connect(NULL);
