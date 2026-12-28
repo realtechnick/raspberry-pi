@@ -564,6 +564,28 @@ def background(hour, variant="pools", t=0.0, with_underlay=True,
             gw = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             gw.alpha_composite(band, (0, H - bh))
             img.alpha_composite(gw)
+        # static cloud deck (Boss, 2026-12-28): the clouds
+        # live in the baked sky — in the animated layer
+        # their drift never read as motion anyway, and
+        # baking them costs the frame loop nothing. Same
+        # puffs as weather_layer's spec (fixed seed, so the
+        # deck is identical every render), minus the drift.
+        cl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(cl)
+        rngc = random.Random(1234)
+        for _ in range(26):
+            cx = rngc.uniform(0, W + 1200) - 600
+            cy = rngc.uniform(30, 540)
+            rx = rngc.uniform(340, 780)
+            ry = rx * 0.34
+            cd.ellipse([cx - rx, cy - ry, cx + rx, cy + ry],
+                       fill=tr["cloud_dark"]
+                       + (int(tr["cloud_a"] * 0.8),))
+            cd.ellipse([cx - rx * 0.92, cy - ry * 1.5,
+                        cx + rx * 0.92, cy + ry * 0.4],
+                       fill=tr["cloud"] + (tr["cloud_a"],))
+        img.alpha_composite(cl.filter(
+            ImageFilter.GaussianBlur(tr.get("blur", 55))))
 
     if variant == "hills":
         # two hills — distinct, but together. Left carries TOGETHER
