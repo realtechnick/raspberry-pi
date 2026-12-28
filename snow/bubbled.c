@@ -775,49 +775,59 @@ static const float WX_CLOUD[3][2][3] = {
 };
 static const float WX_CLOUD_A[3] = {150 / 255.0f, 165 / 255.0f,
                                     138 / 255.0f};
-#define NCLOUDSPR 3
-#define CLOUD_W 840
-#define CLOUD_H 360
-static cairo_surface_t *cloud_spr[NCLOUDSPR];
+/* The cloud deck is ONE wide band sprite, built once per
+ * condition/tint and scrolled by re-blitting it twice a
+ * frame. The first cut blitted 18 large soft sprites per
+ * frame and took the daemon to ~4 fps (Boss's eyes,
+ * 2026-12-28): pixman scaling ate the whole frame budget.
+ * The band is stored half-scale — clouds are soft, the 2x
+ * upscale is invisible, and the blit cost quarters. */
+#define CBAND_W 2048 /* screen px; tiles horizontally */
+#define CBAND_H 600  /* screen px */
+#define CBAND_S 0.5  /* stored scale */
+static cairo_surface_t *cloud_band;
 static char cloud_built_wx[16] = "";
 static double cloud_built_tint[3] = {-1, -1, -1};
 
-static void cloud_sprites_build(void) {
+static void cloud_band_build(void) {
     int wi = wx_idx();
     if (wi < 0)
         return;
-    for (int v = 0; v < NCLOUDSPR; v++) {
-        if (cloud_spr[v])
-            cairo_surface_destroy(cloud_spr[v]);
-        cairo_surface_t *s = cairo_image_surface_create(
-            CAIRO_FORMAT_ARGB32, CLOUD_W, CLOUD_H);
-        cairo_t *c = cairo_create(s);
-        /* soft elliptical blobs, dark bellies first, then
-         * the lit tops above them — the Python layer buys
-         * this softness with a radius-80+ blur; radial
-         * gradients bake it in here */
-        for (int pass = 0; pass < 2; pass++) {
-            const float *col = WX_CLOUD[wi][pass];
-            double r = col[0] * ntint_r, g = col[1] * ntint_g,
-                   b = col[2] * ntint_b;
-            for (int i = 0; i < 9; i++) {
-                uint32_t sd = (uint32_t)(v * 77 + pass * 13 + 5);
-                float cx = 120 + hunif(sd, (uint32_t)i) * 600;
-                float cy = (pass ? 128 : 168)
-                           + hunif(sd, (uint32_t)(i + 20)) * 60;
-                float rx = 90 + hunif(sd, (uint32_t)(i + 40))
-                           * 120;
-                float ry = rx * 0.36f;
+    if (cloud_band)
+        cairo_surface_destroy(cloud_band);
+    cairo_surface_t *s = cairo_image_surface_create(
+        CAIRO_FORMAT_ARGB32, (int)(CBAND_W * CBAND_S),
+        (int)(CBAND_H * CBAND_S));
+    cairo_t *c = cairo_create(s);
+    cairo_scale(c, CBAND_S, CBAND_S);
+    /* soft elliptical blobs, dark bellies first, then the
+     * lit tops above them — the Python layer buys this
+     * softness with a radius-80+ blur; radial gradients
+     * bake it in here. Each puff is drawn at x and x±band
+     * so the deck tiles seamlessly while scrolling. */
+    for (int pass = 0; pass < 2; pass++) {
+        const float *col = WX_CLOUD[wi][pass];
+        double r = col[0] * ntint_r, g = col[1] * ntint_g,
+               b = col[2] * ntint_b;
+        for (int i = 0; i < 26; i++) {
+            uint32_t sd = (uint32_t)(pass * 13 + 5);
+            float cx = hunif(sd, (uint32_t)i) * CBAND_W;
+            float cy = (pass ? 120 : 190)
+                       + hunif(sd, (uint32_t)(i + 20)) * 150;
+            float rx = 170 + hunif(sd, (uint32_t)(i + 40))
+                       * 220;
+            float ry = rx * 0.36f;
+            for (int rep = -1; rep <= 1; rep++) {
                 cairo_save(c);
-                cairo_translate(c, cx, cy);
+                cairo_translate(c, cx + rep * CBAND_W, cy);
                 cairo_scale(c, 1.0, ry / rx);
                 cairo_pattern_t *gr =
                     cairo_pattern_create_radial(0, 0, rx * 0.1,
                                                 0, 0, rx);
                 cairo_pattern_add_color_stop_rgba(
-                    gr, 0.0, r, g, b, pass ? 0.34 : 0.30);
+                    gr, 0.0, r, g, b, pass ? 0.30 : 0.27);
                 cairo_pattern_add_color_stop_rgba(
-                    gr, 0.7, r, g, b, pass ? 0.20 : 0.17);
+                    gr, 0.7, r, g, b, pass ? 0.18 : 0.15);
                 cairo_pattern_add_color_stop_rgba(
                     gr, 1.0, r, g, b, 0.0);
                 cairo_set_source(c, gr);
@@ -827,10 +837,10 @@ static void cloud_sprites_build(void) {
                 cairo_restore(c);
             }
         }
-        cairo_destroy(c);
-        cairo_surface_flush(s);
-        cloud_spr[v] = s;
     }
+    cairo_destroy(c);
+    cairo_surface_flush(s);
+    cloud_band = s;
     snprintf(cloud_built_wx, sizeof(cloud_built_wx), "%s",
              wx_now);
     cloud_built_tint[0] = ntint_r;
@@ -838,7 +848,6 @@ static void cloud_sprites_build(void) {
     cloud_built_tint[2] = ntint_b;
 }
 
-#define NCLOUDS 18
 #define NRAIN 150
 #define NSNOW 120
 
@@ -846,28 +855,23 @@ static void wx_draw(cairo_t *cr) {
     int wi = wx_idx();
     if (wi < 0)
         return;
-    /* clouds */
+    /* clouds: one band, scrolled — two blits a frame */
     if (strcmp(wx_now, cloud_built_wx) != 0
         || fabs(ntint_r - cloud_built_tint[0]) > 0.01
         || fabs(ntint_g - cloud_built_tint[1]) > 0.01
         || fabs(ntint_b - cloud_built_tint[2]) > 0.01)
-        cloud_sprites_build();
+        cloud_band_build();
     double ca = WX_CLOUD_A[wi] * (1.0 - 0.40 * dk_now);
-    for (int i = 0; i < NCLOUDS; i++) {
-        float x0 = hunif((uint32_t)i, 1) * (BW + 600);
-        float spd = 2.0f + hunif((uint32_t)i, 5) * 3.0f;
-        double x = fmod(x0 + elapsed * spd, BW + 640.0) - 320;
-        double y = 8 + hunif((uint32_t)i, 2) * 210;
-        float sc = 0.55f + hunif((uint32_t)i, 3) * 0.5f;
-        float al = (float)(ca * (0.7 + 0.3 * hunif(
-                                     (uint32_t)i, 4)));
-        cairo_save(cr);
-        cairo_translate(cr, x, y);
-        cairo_scale(cr, sc, sc);
-        cairo_set_source_surface(cr, cloud_spr[i % NCLOUDSPR],
-                                 -CLOUD_W / 2.0, -CLOUD_H / 2.0);
-        cairo_paint_with_alpha(cr, al);
-        cairo_restore(cr);
+    if (cloud_band) {
+        double off = fmod(elapsed * 3.5, CBAND_W);
+        for (int rep = 0; rep < 2; rep++) {
+            cairo_save(cr);
+            cairo_translate(cr, -off + rep * CBAND_W, 0);
+            cairo_scale(cr, 1.0 / CBAND_S, 1.0 / CBAND_S);
+            cairo_set_source_surface(cr, cloud_band, 0, 0);
+            cairo_paint_with_alpha(cr, ca);
+            cairo_restore(cr);
+        }
     }
     double pa = 1.0 - 0.30 * dk_now;
     if (wi == 1) {
