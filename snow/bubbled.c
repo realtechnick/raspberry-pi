@@ -779,89 +779,12 @@ static int wx_idx(void) { /* -1 clear, else WX_CLOUD row */
         return 2;
     return -1;
 }
-/* WX_TREAT in droplets.py: [dark rgb, light rgb] / 255,
- * plus the cloud alpha (of 255) */
-static const float WX_CLOUD[3][2][3] = {
-    {{0.408f, 0.447f, 0.510f}, {0.659f, 0.698f, 0.753f}},
-    {{0.290f, 0.337f, 0.408f}, {0.439f, 0.486f, 0.549f}},
-    {{0.659f, 0.706f, 0.776f}, {0.894f, 0.918f, 0.949f}},
-};
-static const float WX_CLOUD_A[3] = {150 / 255.0f, 165 / 255.0f,
-                                    138 / 255.0f};
-/* The cloud deck is ONE wide band sprite, built once per
- * condition/tint at full size and scrolled by re-blitting
- * it twice a frame. Two earlier cuts failed on cost
- * (Boss's eyes, 2026-12-28): 18 large soft sprites
- * re-scaled per frame ran ~4 fps, and a half-scale band
- * still paid pixman's upscale on every blit. Full-size
- * storage makes the per-frame blits 1:1 copies. */
-#define CBAND_W 2048 /* screen px; tiles horizontally */
-#define CBAND_H 416  /* screen px (trimmed: the deck's
-                        lower third was transparent and
-                        still cost composite time) */
-#define CBAND_S 1.0  /* stored scale (1:1 blits) */
-static cairo_surface_t *cloud_band;
-static char cloud_built_wx[16] = "";
-static double cloud_built_tint[3] = {-1, -1, -1};
-
-static void cloud_band_build(void) {
-    int wi = wx_idx();
-    if (wi < 0)
-        return;
-    if (cloud_band)
-        cairo_surface_destroy(cloud_band);
-    cairo_surface_t *s = cairo_image_surface_create(
-        CAIRO_FORMAT_ARGB32, (int)(CBAND_W * CBAND_S),
-        (int)(CBAND_H * CBAND_S));
-    cairo_t *c = cairo_create(s);
-    cairo_scale(c, CBAND_S, CBAND_S);
-    /* soft elliptical blobs, dark bellies first, then the
-     * lit tops above them — the Python layer buys this
-     * softness with a radius-80+ blur; radial gradients
-     * bake it in here. Each puff is drawn at x and x±band
-     * so the deck tiles seamlessly while scrolling. */
-    for (int pass = 0; pass < 2; pass++) {
-        const float *col = WX_CLOUD[wi][pass];
-        double r = col[0] * ntint_r, g = col[1] * ntint_g,
-               b = col[2] * ntint_b;
-        for (int i = 0; i < 26; i++) {
-            uint32_t sd = (uint32_t)(pass * 13 + 5);
-            float cx = hunif(sd, (uint32_t)i) * CBAND_W;
-            float cy = (pass ? 84 : 132)
-                       + hunif(sd, (uint32_t)(i + 20)) * 104;
-            float rx = 170 + hunif(sd, (uint32_t)(i + 40))
-                       * 220;
-            float ry = rx * 0.36f;
-            for (int rep = -1; rep <= 1; rep++) {
-                cairo_save(c);
-                cairo_translate(c, cx + rep * CBAND_W, cy);
-                cairo_scale(c, 1.0, ry / rx);
-                cairo_pattern_t *gr =
-                    cairo_pattern_create_radial(0, 0, rx * 0.1,
-                                                0, 0, rx);
-                cairo_pattern_add_color_stop_rgba(
-                    gr, 0.0, r, g, b, pass ? 0.30 : 0.27);
-                cairo_pattern_add_color_stop_rgba(
-                    gr, 0.7, r, g, b, pass ? 0.18 : 0.15);
-                cairo_pattern_add_color_stop_rgba(
-                    gr, 1.0, r, g, b, 0.0);
-                cairo_set_source(c, gr);
-                cairo_arc(c, 0, 0, rx, 0, 6.2832);
-                cairo_fill(c);
-                cairo_pattern_destroy(gr);
-                cairo_restore(c);
-            }
-        }
-    }
-    cairo_destroy(c);
-    cairo_surface_flush(s);
-    cloud_band = s;
-    snprintf(cloud_built_wx, sizeof(cloud_built_wx), "%s",
-             wx_now);
-    cloud_built_tint[0] = ntint_r;
-    cloud_built_tint[1] = ntint_g;
-    cloud_built_tint[2] = ntint_b;
-}
+/* The cloud deck is NOT drawn here anymore (Boss,
+ * 2026-12-28): its drift never read as motion, and the
+ * per-frame composite was the layer's biggest cost. The
+ * clouds are baked into the sky by droplets.py — static,
+ * up there, free. This layer keeps only what must move:
+ * precipitation and the drips. */
 
 #define NRAIN 150
 #define NSNOW 120
@@ -870,28 +793,6 @@ static void wx_draw(cairo_t *cr) {
     int wi = wx_idx();
     if (wi < 0)
         return;
-    /* clouds: one band, scrolled — two blits a frame */
-    if (strcmp(wx_now, cloud_built_wx) != 0
-        || fabs(ntint_r - cloud_built_tint[0]) > 0.01
-        || fabs(ntint_g - cloud_built_tint[1]) > 0.01
-        || fabs(ntint_b - cloud_built_tint[2]) > 0.01)
-        cloud_band_build();
-    double ca = WX_CLOUD_A[wi] * (1.0 - 0.40 * dk_now);
-    if (cloud_band) {
-        /* integer offset: a fractional translate knocks
-         * pixman off its 1:1 copy path into full bilinear
-         * resampling of the band — measured 41 ms vs the
-         * ~8 ms the copy costs (2026-12-28) */
-        double off = floor(fmod(elapsed * 3.5, CBAND_W));
-        for (int rep = 0; rep < 2; rep++) {
-            cairo_save(cr);
-            cairo_translate(cr, -off + rep * CBAND_W, 0);
-            cairo_scale(cr, 1.0 / CBAND_S, 1.0 / CBAND_S);
-            cairo_set_source_surface(cr, cloud_band, 0, 0);
-            cairo_paint_with_alpha(cr, ca);
-            cairo_restore(cr);
-        }
-    }
     double pa = 1.0 - 0.30 * dk_now;
     if (wi == 1) {
         /* rain streaks: at this layer's ~15 fps the PIL
@@ -1014,8 +915,11 @@ static void buffer_draw(struct buffer *b) {
     memset(b->px, 0, (size_t)BW * BH * 4);
     cairo_t *cr = b->cr;
     /* aurora bands first: the back of this layer, as they
-     * were the back of the static sky */
-    bands_draw(cr);
+     * were the back of the static sky. OFF under rain and
+     * snow (Boss, 2026-12-28): precipitation owns the sky
+     * then, and the frame time goes to the falling. */
+    if (wx_idx() <= 0)
+        bands_draw(cr);
     stg_ms[0] += stg_mark(&sm);
     /* night bokeh (Boss, Dec 17): as darkness deepens the
      * discs fade hard and swell — bigger, fainter, softer
