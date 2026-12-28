@@ -205,15 +205,28 @@ static void present(void) {
     fg_dirty = false;
 }
 
+static int surf_w, surf_h; /* defined below, near perf_on */
+
 static void layer_configure(void *data,
                             struct zwlr_layer_surface_v1 *ls,
                             uint32_t serial, uint32_t w,
                             uint32_t h) {
     (void)data;
     (void)ls;
-    (void)w;
-    (void)h;
     zwlr_layer_surface_v1_ack_configure(layer_surface, serial);
+    /* adopt the compositor's size — see bubbled.c's note
+     * (2026-12-28): a startup-fixed 3840x2160 destination
+     * center-crops on any other output mode */
+    if (w > 0 && h > 0 && viewport
+        && ((int)w != surf_w || (int)h != surf_h)) {
+        surf_w = (int)w;
+        surf_h = (int)h;
+        wp_viewport_set_destination(viewport, surf_w, surf_h);
+        fg_dirty = true;
+        wl_surface_commit(surface);
+        fprintf(stderr, "glassd: destination %dx%d\n",
+                surf_w, surf_h);
+    }
     if (!configured) {
         configured = true;
         fprintf(stderr, "glassd: configured\n");
