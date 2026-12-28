@@ -166,6 +166,17 @@ def render_frame(outline_path, out_path, hour=None):
     except Exception:
         pass
 
+    # theme (2026-12-28): a file beside the outline holding
+    # "warm" selects the warm theme; absent/anything else is
+    # classic. Read on every render so set_theme.sh swaps the
+    # board live on the next cycle, no restarts.
+    try:
+        with open(os.path.join(os.path.dirname(outline_path),
+                               "theme")) as f:
+            D.apply_theme(f.read().strip().lower())
+    except Exception:
+        pass
+
     D.DONE_SET = done
     D.CRIT = crit
     D.DAY_TITLE = now.strftime("%A")
