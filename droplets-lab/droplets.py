@@ -1454,7 +1454,7 @@ THEMES = {
                     BODY_ALPHA=89),
     "warm":    dict(BLUE=(32, 143, 210), AMBER=(239, 139, 22),
                     VIOLET=(142, 86, 202), ROSE=(194, 55, 101),
-                    PINK=(240, 120, 158), NICK=(125, 123, 121),
+                    PINK=(240, 120, 158), NICK=(150, 118, 88),
                     WHITE_MIX=0.12, DYE_AMT=0.46, DYE_DONE=0.12,
                     BODY_ALPHA=96),
 }
