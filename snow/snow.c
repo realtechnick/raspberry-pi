@@ -380,12 +380,14 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {
 
 static int surf_w = 3840, surf_h = 2160;
 
-/* Performance mode (~/board/perf_mode, written by
- * set_perf.sh): "1080p" halves every output-space size;
- * absent/other = the full 4K board. Read once at startup --
- * set_perf.sh restarts the overlay services after flipping
- * the file, so the mode is a file contract like theme_now. */
-static int perf_on(void) {
+/* Output class (~/board/perf_mode, written by
+ * set_perf.sh): "1080p" = 1, "1440p" = 2, absent/other =
+ * 0 (native 4K). surf_w/h are the viewport destination
+ * and must match the sway output mode. Read once at
+ * startup — set_perf.sh restarts the overlay services
+ * after flipping the file, so the mode is a file
+ * contract like theme_now. */
+static int perf_mode(void) {
     char path[256], buf[64] = "";
     snprintf(path, sizeof(path), "%s/board/perf_mode",
              getenv("HOME"));
@@ -395,8 +397,13 @@ static int perf_on(void) {
             buf[0] = 0;
         fclose(f);
     }
-    return strncmp(buf, "1080p", 5) == 0;
+    if (strncmp(buf, "1080p", 5) == 0)
+        return 1;
+    if (strncmp(buf, "1440p", 5) == 0)
+        return 2;
+    return 0;
 }
+static int perf_on(void) { return perf_mode() == 1; }
 
 static void create_surface(void) {
     surface = wl_compositor_create_surface(compositor);
@@ -498,9 +505,12 @@ int main(void) {
         if (strncmp(buf, "droplets", 8) == 0)
             return 0;
     }
-    if (perf_on()) {
+    if (perf_mode() == 1) {
         surf_w = 1920;
         surf_h = 1080;
+    } else if (perf_mode() == 2) {
+        surf_w = 2560;
+        surf_h = 1440;
     }
     srand((unsigned)(time(NULL) ^ getpid()));
     for (int i = 0; i < NFLAKES; i++)
