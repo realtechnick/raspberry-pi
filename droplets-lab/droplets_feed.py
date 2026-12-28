@@ -152,6 +152,19 @@ def render_frame(outline_path, out_path, hour=None):
         weather = D.wx_from_wmo(wx[6])
     except Exception:
         pass
+    # wx_override (Boss preview hook, 2026-12-28): a file in
+    # ~/board/ holding one condition word replaces the live
+    # weather for BOTH the baked render and bubbled's animated
+    # layer, so any sky can be auditioned on the panel. Delete
+    # the file and the next render is back to live weather.
+    try:
+        with open(os.path.join(os.path.dirname(outline_path),
+                               "wx_override")) as f:
+            _ovr = f.read().strip().lower()
+        if _ovr in ("clear", "overcast", "rain", "snow"):
+            weather = _ovr
+    except Exception:
+        pass
 
     D.DONE_SET = done
     D.CRIT = crit
@@ -180,6 +193,7 @@ def render_frame(outline_path, out_path, hour=None):
     fg.save(out_path + ".fg_tmp.png")
     os.replace(out_path + ".fg_tmp.png",
                os.path.join(split_dir, "fg.png"))
+    import zlib as _zl
     data = dict(
         threads=[dict(frm=p["frm"], to=p["to"],
                       pts=[[round(x), round(y)]
@@ -187,6 +201,14 @@ def render_frame(outline_path, out_path, hour=None):
                  for p in D.THREAD_PATHS],
         blobs=[[round(x), round(y), round(r), sq]
                for (x, y, r, sq) in D.BLOB_SPOTS],
+        # weather for bubbled's animated layer (Boss,
+        # 2026-12-28): the condition word plus the rain-drip
+        # anchors (droplet bottoms, with the label crc the
+        # drip timing derives from)
+        wx=weather,
+        drips=[[round(x), round(y), round(r), sq,
+                _zl.crc32(label.encode())]
+               for (x, y, r, sq, label) in D.DRIP_SPOTS],
         sparkles=[[round(x), round(y), round(sz, 1),
                    round(ph, 2)]
                   for (x, y, sz, ph) in D.SPARKLE_SPOTS],
