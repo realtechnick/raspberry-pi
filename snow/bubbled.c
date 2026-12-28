@@ -27,9 +27,12 @@
  * daemon re-reads threads.json when it changes (every board
  * render, ~1/min) and never needs to know the layout.
  *
- * Buffer is 1920x1080 with a viewporter destination at the
- * output's logical size — the snowd trick; coordinates in
- * threads.json are 3840x2160 space and scale by 0.5 here.
+ * Buffer is 1280x720 (720p since 2026-12-28, Boss's
+ * call) with a viewporter destination at the output's
+ * logical size — the snowd trick; drawing happens in
+ * 1920x1080 user space through a 2/3 cairo scale, and
+ * coordinates in threads.json are 3840x2160 space and
+ * scale by 0.5 into user space.
  * Frame callbacks pace at the output refresh; the watchdog /
  * surface-recreation hardening is snowd's, adopted wholesale.
  */
@@ -54,8 +57,18 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 
-#define BW 1920
-#define BH 1080
+/* The buffer is 1280x720 (Boss, 2026-12-28): all drawing
+ * happens in a 1920x1080 user space (VW x VH) and the
+ * buffer's cairo context carries a 2/3 scale, so the
+ * compositor's upscale does the rest. Weather frames
+ * were CPU-bound at 1080p; 720p quarters the pixels and
+ * roughly doubles the frame rate. Everything in this
+ * layer is soft — bubbles, aurora, streaks — except the
+ * thread beads, which soften slightly. */
+#define BW 1280
+#define BH 720
+#define VW 1920
+#define VH 1080
 #define NBUF 2
 #define MAX_THREADS 24
 #define MAX_PTS 160
@@ -662,6 +675,8 @@ static void buffer_init(struct buffer *b) {
     b->cs = cairo_image_surface_create_for_data(
         px, CAIRO_FORMAT_ARGB32, BW, BH, stride);
     b->cr = cairo_create(b->cs);
+    /* draw in VW x VH user space, rasterize at BW x BH */
+    cairo_scale(b->cr, (double)BW / VW, (double)BH / VH);
 }
 
 static double hour_now(void) {
@@ -696,7 +711,7 @@ static void band_sprites_build(void) {
             cairo_surface_destroy(band_sprites[i]);
         int h = band_sprite_h(i);
         cairo_surface_t *s = cairo_image_surface_create(
-            CAIRO_FORMAT_ARGB32, BW, h);
+            CAIRO_FORMAT_ARGB32, VW, h);
         cairo_t *c = cairo_create(s);
         double thick_h = bands[i][6] * 0.5;
         double a = bands[i][5] / 255.0 * dim;
@@ -736,7 +751,7 @@ static void bands_draw(cairo_t *cr) {
          * fractional offsets: 240 resampled clip-paints,
          * ~25 ms a frame. The bands' 26 px feathering
          * hides the wider, quantized steps completely.) */
-        for (int sx = 0; sx < BW; sx += 48) {
+        for (int sx = 0; sx < VW; sx += 48) {
             double x4k = sx * 2.0;
             double top4k = bands[i][0] + bands[i][1]
                 * sin(x4k / 620.0 + bands[i][0]
@@ -795,28 +810,28 @@ static void wx_draw(cairo_t *cr) {
         return;
     double pa = 1.0 - 0.30 * dk_now;
     if (wi == 1) {
-        /* rain streaks: at this layer's ~15 fps the PIL
-         * spec's fall speed strobes — each streak jumps
-         * its own length per frame and reads as static.
-         * Slowed ~45% and drawn with a trailing ghost
-         * (temporal smear) so the fall reads as motion
-         * (Boss: "doesn't look convincing", 2026-12-28).
-         * (198,220,242), len 30-52, speed 200-290. */
+        /* rain streaks: the PIL spec's speed strobed at
+         * the old ~15 fps, so it ran slowed with a heavy
+         * ghost; the 720p buffer roughly doubled the
+         * frame rate and Boss asked for the speed back
+         * (2026-12-28). Speed 300-430 user px/s, ghost
+         * kept faint as motion smear. (198,220,242),
+         * len 30-52. */
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_width(cr, 1.5);
         for (int pass = 0; pass < 2; pass++) {
             cairo_set_source_rgba(
                 cr, 0.776 * ntint_r, 0.863 * ntint_g,
                 0.949 * ntint_b,
-                (pass ? 0.33 : 0.14) * pa);
+                (pass ? 0.33 : 0.10) * pa);
             cairo_new_path(cr);
             for (int i = 0; i < NRAIN; i++) {
-                float x0 = hunif((uint32_t)i, 11) * (BW + 150);
-                float y0 = hunif((uint32_t)i, 12) * (BH + 120);
+                float x0 = hunif((uint32_t)i, 11) * (VW + 150);
+                float y0 = hunif((uint32_t)i, 12) * (VH + 120);
                 float len = 30 + hunif((uint32_t)i, 13) * 22;
-                float spd = 200 + hunif((uint32_t)i, 14) * 90;
+                float spd = 300 + hunif((uint32_t)i, 14) * 130;
                 double y = fmod(y0 + elapsed * spd,
-                                BH + 120.0) - 60;
+                                VH + 120.0) - 60;
                 double x = x0 - y * 0.12;
                 if (pass == 0)
                     y -= len * 0.6;
@@ -877,12 +892,12 @@ static void wx_draw(cairo_t *cr) {
         /* snow (droplets.py: (245,249,255) a90-175,
          * r 3-9, speed 55-130, sway sin(t*0.7+ph)*34 — 4K) */
         for (int i = 0; i < NSNOW; i++) {
-            float x0 = hunif((uint32_t)i, 21) * BW;
-            float y0 = hunif((uint32_t)i, 22) * (BH + 60);
+            float x0 = hunif((uint32_t)i, 21) * VW;
+            float y0 = hunif((uint32_t)i, 22) * (VH + 60);
             float r = 1.5f + hunif((uint32_t)i, 23) * 3.0f;
             float spd = 27 + hunif((uint32_t)i, 24) * 38;
             float ph = hunif((uint32_t)i, 25) * 6.2832f;
-            double y = fmod(y0 + elapsed * spd, BH + 60.0)
+            double y = fmod(y0 + elapsed * spd, VH + 60.0)
                        - 30;
             double x = x0 + sin(elapsed * 0.7 + ph) * 17;
             double a = (0.35 + hunif((uint32_t)i, 26) * 0.34)
