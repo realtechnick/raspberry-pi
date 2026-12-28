@@ -132,7 +132,16 @@ static const char *next_num(const char *p, double *out) {
 }
 
 static void load_threads(void) {
-    const char *path = home_path("board/droplets/threads.json");
+    /* home_path returns a shared static buffer — copy the
+     * path before anything else calls it. The wx_override
+     * stat below overwrote it once (2026-12-28): fopen
+     * then read the 4-byte override file as if it were
+     * threads.json, every array parse found nothing, and
+     * wx stayed "clear" unless an override set it. */
+    char pathbuf[512];
+    snprintf(pathbuf, sizeof(pathbuf), "%s",
+             home_path("board/droplets/threads.json"));
+    const char *path = pathbuf;
     struct stat st;
     if (stat(path, &st) != 0)
         return;
