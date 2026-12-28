@@ -280,6 +280,10 @@ def darkness(hour):
 # off all day (no tint in the AM). The deep scale is the classic
 # board's night tint.
 TINT_DEEP = (1.00, 0.68, 0.44)
+# Standing daytime warm grade, as a fraction of the night
+# tint (Boss, 2026-12-28: "not quite as warm as night, but
+# warmer than it is currently" — panel cool-cast correction).
+DAY_WARM = 0.40
 
 def _smooth01(t):
     t = max(0.0, min(1.0, t))
@@ -287,7 +291,12 @@ def _smooth01(t):
 
 def night_tint(hour):
     """(f, (sr, sg, sb)) at a decimal hour: f is the tint
-    strength 0..1; the scale lerps (1, 1, 1) -> TINT_DEEP."""
+    strength 0..1; the scale lerps (1, 1, 1) -> TINT_DEEP.
+    The DAY_WARM floor (Boss, 2026-12-28) is a standing warm
+    grade under the whole day: this panel's white runs cool
+    (its warmest calibration, nominal D65, measures ~7000K),
+    so a partial night tint stays on at all hours and the
+    night ramp climbs from the floor to full over it."""
     h = hour % 24.0
     if h >= H_SS:
         # evening: ramp in from sunset, full by 19:00 (or, when
@@ -300,6 +309,7 @@ def night_tint(hour):
         f = _smooth01((H_SR - h) / 1.0)
     else:
         f = 0.0
+    f = max(f, DAY_WARM)
     return f, tuple(1.0 + (d - 1.0) * f for d in TINT_DEEP)
 
 def apply_tint(img, scale):
