@@ -901,9 +901,9 @@ def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
         # clear/quiet in the cluster colour, a ghost goes
         # GREY (gcol, above) and fainter still.
         body_a = 20 if (ghost and not done) else \
-            42 if (done or ghost) else 89   # 35% opaque (Boss)
+            42 if (done or ghost) else BODY_ALPHA
         body = Image.new("RGBA", (TW, TH),
-                         mix(gcol, (255, 255, 255), 0.18) + (255,))
+                         mix(gcol, (255, 255, 255), WHITE_MIX) + (255,))
         body.putalpha(mask.point(lambda v: v * body_a // 255))
         tile.alpha_composite(body)
     else:
@@ -919,9 +919,9 @@ def glass_bubble(img, cx, cy, R, color, seed, done=False, ghost=False,
         #    over green — complements — so the TOGETHER cluster's
         #    hill is warm sand, not grass: see background().)
         dye_amt = 0.05 if (ghost and not done) else \
-            0.10 if (done or ghost) else 0.42
+            DYE_DONE if (done or ghost) else DYE_AMT
         dye = Image.new("RGBA", (TW, TH),
-                        mix(gcol, (255, 255, 255), 0.18) + (255,))
+                        mix(gcol, (255, 255, 255), WHITE_MIX) + (255,))
         tile = Image.composite(Image.blend(tile, dye, dye_amt),
                                tile, mask)
 
@@ -1434,6 +1434,50 @@ ROSE = (205, 70, 110)
 # Kelsie droplet read as just... green on green. Pink makes
 # the green done-glow unmistakable.
 PINK = (245, 145, 195)
+
+# Themes (2026-12-28): "classic" is the original pastel
+# palette above. "warm" is Kelsie's approved middle state —
+# warmer, deeper cluster colors at the same brightness:
+# the white wash in the dye is halved-ish, the dye itself
+# is stronger, the flat body carries a little more color.
+# droplets_feed selects per render from the ~/board/theme
+# file (absent = classic); set_theme.sh swaps it live.
+WHITE_MIX = 0.18
+DYE_AMT = 0.42
+DYE_DONE = 0.10
+BODY_ALPHA = 89
+THEMES = {
+    "classic": dict(BLUE=(46, 155, 230), AMBER=(245, 154, 35),
+                    VIOLET=(139, 111, 216), ROSE=(205, 70, 110),
+                    PINK=(245, 145, 195), NICK=(100, 128, 155),
+                    WHITE_MIX=0.18, DYE_AMT=0.42, DYE_DONE=0.10,
+                    BODY_ALPHA=89),
+    "warm":    dict(BLUE=(32, 143, 210), AMBER=(239, 139, 22),
+                    VIOLET=(142, 86, 202), ROSE=(194, 55, 101),
+                    PINK=(240, 120, 158), NICK=(125, 123, 121),
+                    WHITE_MIX=0.12, DYE_AMT=0.46, DYE_DONE=0.12,
+                    BODY_ALPHA=96),
+}
+THEME = "classic"
+
+
+def apply_theme(name):
+    global BLUE, AMBER, VIOLET, ROSE, PINK
+    global WHITE_MIX, DYE_AMT, DYE_DONE, BODY_ALPHA, THEME
+    t = THEMES.get(name)
+    if not t:
+        return
+    BLUE, AMBER, VIOLET = t["BLUE"], t["AMBER"], t["VIOLET"]
+    ROSE, PINK = t["ROSE"], t["PINK"]
+    WHITE_MIX, DYE_AMT = t["WHITE_MIX"], t["DYE_AMT"]
+    DYE_DONE, BODY_ALPHA = t["DYE_DONE"], t["BODY_ALPHA"]
+    CLUSTERS["out"]["color"] = BLUE
+    CLUSTERS["home"]["color"] = VIOLET
+    CLUSTERS["dinner"]["color"] = AMBER
+    CLUSTERS["together"]["color"] = ROSE
+    CLUSTERS["nick"]["color"] = t["NICK"]
+    CLUSTERS["kelsie"]["color"] = PINK
+    THEME = name
 
 CLUSTERS = {
     "out":      dict(color=BLUE,   anchor=(790, 830),  peak=10.5,
