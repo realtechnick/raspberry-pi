@@ -1205,7 +1205,20 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
     ink = (150, 156, 162, 150) if (ghost and not done) else \
         (mix(INK_NOW, DONE_NOW, 0.22) + (198,)) if done else \
         (DONE_NOW + (205,)) if ghost else (INK_NOW + (255,))
+    # Night text (Boss, 2026-12-28): after dark the ink was
+    # losing to the dimmed, tinted glass — worst on home's
+    # plum. As DK_NOW rises: the ink goes nearer black, the
+    # glyphs take a whisper of stroke (bolder), and the white
+    # halo pass under the glyphs backs off — at night its
+    # bright bottom edge read as a hard outline and fought
+    # the letters. Day renders are untouched (dk = 0).
+    dk = DK_NOW
+    if not done and not ghost:
+        ink = mix(INK_NOW, (3, 8, 12), dk) + (255,)
     halo_a = HALO_NOW // 3 if done else HALO_NOW
+    halo_a = int(halo_a * (1.0 - 0.6 * dk))
+    halo_dy = 3.0 - 1.5 * dk
+    stroke = int(round(1.2 * dk)) if not (done or ghost) else 0
     y0 = cy - (R * 0.09 if sub else 0) - block_h / 2
     # soft dark shadow under the glyphs (Boss, v41): SN Pro read
     # a little hard on the pale glass — not thinness (it lays
@@ -1237,9 +1250,10 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
     y = y0
     for ln in lines:
         w_ = d.textlength(ln, font=fnt)
-        d.text((cx - w_ / 2, y + 3), ln, font=fnt,
+        d.text((cx - w_ / 2, y + halo_dy), ln, font=fnt,
                fill=(255, 255, 255, halo_a))
-        d.text((cx - w_ / 2, y), ln, font=fnt, fill=ink)
+        d.text((cx - w_ / 2, y), ln, font=fnt, fill=ink,
+               stroke_width=stroke, stroke_fill=ink)
         y += lh
     if sub:
         sw_ = d.textlength(sub, font=sf)
@@ -1248,7 +1262,7 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
                fill=(148, 154, 160, 150) if (ghost and not done)
                else (SUB_NOW + (192,)) if done
                else (DONE_NOW + (185,)) if ghost
-               else (SUB_NOW + (230,)))
+               else (mix(SUB_NOW, (4, 14, 20), dk) + (230,)))
 
 # ---------------------------------------------------------------- threads
 
