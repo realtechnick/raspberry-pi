@@ -1180,15 +1180,29 @@ static void draw_frame(void) {
     wl_surface_commit(surface);
 }
 
+static int surf_w, surf_h; /* defined below, near perf_on */
+
 static void layer_configure(void *data,
                             struct zwlr_layer_surface_v1 *ls,
                             uint32_t serial, uint32_t w,
                             uint32_t h) {
     (void)data;
     (void)ls;
-    (void)w;
-    (void)h;
     zwlr_layer_surface_v1_ack_configure(layer_surface, serial);
+    /* adopt the compositor's size (2026-12-28): the
+     * viewport destination was startup-fixed at 3840x2160,
+     * so a 1440p output showed a center crop of a 4K
+     * surface — "super zoomed in" (Boss). The destination
+     * now follows whatever configure hands us. */
+    if (w > 0 && h > 0 && viewport
+        && ((int)w != surf_w || (int)h != surf_h)) {
+        surf_w = (int)w;
+        surf_h = (int)h;
+        wp_viewport_set_destination(viewport, surf_w, surf_h);
+        wl_surface_commit(surface);
+        fprintf(stderr, "bubbled: destination %dx%d\n",
+                surf_w, surf_h);
+    }
     if (!configured) {
         configured = true;
         last_frame_wall = wall_now_ms();
