@@ -13,6 +13,15 @@
  *      violet sine ribbons, once baked into bg.png, now soft
  *      sprites animated with a travelling wave phase from
  *      the "bands" spec in threads.json.
+ *   4. the weather (Boss, 2026-12-28) — the animated half of
+ *      droplets.py's weather system: drifting cloud masses
+ *      when overcast, rain streaks + drips running off the
+ *      droplets when raining, falling snow when snowing.
+ *      The baked half (muted sky, snow caps, ground cover)
+ *      stays in the render; the condition word and the drip
+ *      anchors arrive in threads.json ("wx", "drips"). A
+ *      ~/board/wx_override file wins over the live weather
+ *      in both layers, for auditioning a sky on the panel.
  * Motion parameters mirror droplets.py's underlay_layer /
  * thread_beads_layer (the lab previews Boss approved). The
  * daemon re-reads threads.json when it changes (every board
@@ -94,6 +103,17 @@ static double sprite_ntint[3] = {1.0, 1.0, 1.0};
 static void sprites_build(void);
 static time_t threads_mtime;
 
+/* weather (Boss, 2026-12-28): the condition word from
+ * threads.json ("wx"), or ~/board/wx_override when present;
+ * drip anchors [x, y, R, squash] in 4K space with the label
+ * crc the drip timing derives from */
+#define MAX_DRIPS 24
+static char wx_now[16] = "clear";
+static float drips[MAX_DRIPS][4];
+static uint32_t drip_seed[MAX_DRIPS];
+static int ndrips = 0;
+static time_t wxovr_mtime = 0;
+
 static char *home_path(const char *rel) {
     static char buf[512];
     snprintf(buf, sizeof(buf), "%s/%s", getenv("HOME"), rel);
@@ -116,9 +136,17 @@ static void load_threads(void) {
     struct stat st;
     if (stat(path, &st) != 0)
         return;
+    /* a wx_override appearing / changing / vanishing also
+     * forces a reload, so a sky can be auditioned without
+     * waiting for the next board render */
+    struct stat ost;
+    time_t omt = 0;
+    if (stat(home_path("board/wx_override"), &ost) == 0)
+        omt = ost.st_mtime;
     if (st.st_mtime == threads_mtime && nthreads >= 0
-        && threads_mtime != 0)
+        && threads_mtime != 0 && omt == wxovr_mtime)
         return;
+    wxovr_mtime = omt;
     FILE *f = fopen(path, "r");
     if (!f)
         return;
@@ -301,6 +329,73 @@ static void load_threads(void) {
             ntint_b = v[2];
         }
     }
+    /* weather: "wx": "overcast" from the renderer */
+    const char *wxp = strstr(buf, "\"wx\"");
+    if (wxp) {
+        const char *q1 = strchr(wxp + 4, '"');
+        if (q1) {
+            const char *q2 = strchr(q1 + 1, '"');
+            if (q2 && q2 - q1 > 1 && q2 - q1 < 16) {
+                memcpy(wx_now, q1 + 1, (size_t)(q2 - q1 - 1));
+                wx_now[q2 - q1 - 1] = 0;
+            }
+        }
+    }
+    /* drips: [[x, y, R, squash, label_crc], ...] */
+    ndrips = 0;
+    const char *drp_at = strstr(buf, "\"drips\"");
+    if (drp_at) {
+        const char *start = strchr(drp_at, '[');
+        if (start) {
+            int depth = 0;
+            const char *end = start;
+            for (; *end; end++) {
+                if (*end == '[')
+                    depth++;
+                else if (*end == ']' && --depth == 0)
+                    break;
+            }
+            const char *q = start;
+            while (q < end && ndrips < MAX_DRIPS) {
+                double v[5];
+                const char *qq = q;
+                int ok = 1;
+                for (int i = 0; i < 5; i++) {
+                    qq = next_num(qq, &v[i]);
+                    if (!qq || qq > end) {
+                        ok = 0;
+                        break;
+                    }
+                }
+                if (!ok)
+                    break;
+                for (int i = 0; i < 4; i++)
+                    drips[ndrips][i] = (float)v[i];
+                drip_seed[ndrips] = (uint32_t)v[4];
+                ndrips++;
+                q = qq;
+            }
+        }
+    }
+    /* wx_override wins over the live condition (the feed
+     * honors the same file for the baked layers) */
+    {
+        FILE *f = fopen(home_path("board/wx_override"), "r");
+        if (f) {
+            char ob[32] = "";
+            if (fgets(ob, sizeof(ob), f) != NULL) {
+                for (char *c = ob; *c; c++)
+                    if (*c == '\n' || *c == '\r')
+                        *c = 0;
+                if (strcmp(ob, "clear") == 0
+                    || strcmp(ob, "overcast") == 0
+                    || strcmp(ob, "rain") == 0
+                    || strcmp(ob, "snow") == 0)
+                    snprintf(wx_now, sizeof(wx_now), "%s", ob);
+            }
+            fclose(f);
+        }
+    }
     /* the tint moved: rebuild the pre-rendered sprites in
      * the new scale and force the aurora sprites to follow */
     if (fabs(ntint_r - sprite_ntint[0]) > 0.01
@@ -313,7 +408,8 @@ static void load_threads(void) {
         band_sprite_dk = -1.0;
     }
     fprintf(stderr, "bubbled: threads.json: %d threads, "
-            "%d blobs, dk %.2f\n", nthreads, nblobs, dk_now);
+            "%d blobs, dk %.2f, wx %s, %d drips\n",
+            nthreads, nblobs, dk_now, wx_now, ndrips);
 }
 
 static bool inside_blob(float x, float y) {
@@ -644,6 +740,227 @@ static void bands_draw(cairo_t *cr) {
     }
 }
 
+/* ---------------- weather (Boss, 2026-12-28) ----------------
+ * droplets.py's weather_layer + drips_layer, animated. The
+ * Python frames are the spec; coordinates halve into buffer
+ * space like everything else in this daemon. Clear skies
+ * cost nothing: wx_draw returns at once. */
+static uint32_t hash32(uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7feb352dU;
+    x ^= x >> 15;
+    x *= 0x846ca68bU;
+    x ^= x >> 16;
+    return x;
+}
+static float hunif(uint32_t seed, uint32_t k) {
+    return (hash32(seed * 2654435761U + k * 40503U) % 10000)
+           / 10000.0f;
+}
+static int wx_idx(void) { /* -1 clear, else WX_CLOUD row */
+    if (strcmp(wx_now, "overcast") == 0)
+        return 0;
+    if (strcmp(wx_now, "rain") == 0)
+        return 1;
+    if (strcmp(wx_now, "snow") == 0)
+        return 2;
+    return -1;
+}
+/* WX_TREAT in droplets.py: [dark rgb, light rgb] / 255,
+ * plus the cloud alpha (of 255) */
+static const float WX_CLOUD[3][2][3] = {
+    {{0.408f, 0.447f, 0.510f}, {0.659f, 0.698f, 0.753f}},
+    {{0.290f, 0.337f, 0.408f}, {0.439f, 0.486f, 0.549f}},
+    {{0.659f, 0.706f, 0.776f}, {0.894f, 0.918f, 0.949f}},
+};
+static const float WX_CLOUD_A[3] = {150 / 255.0f, 165 / 255.0f,
+                                    138 / 255.0f};
+#define NCLOUDSPR 3
+#define CLOUD_W 840
+#define CLOUD_H 360
+static cairo_surface_t *cloud_spr[NCLOUDSPR];
+static char cloud_built_wx[16] = "";
+static double cloud_built_tint[3] = {-1, -1, -1};
+
+static void cloud_sprites_build(void) {
+    int wi = wx_idx();
+    if (wi < 0)
+        return;
+    for (int v = 0; v < NCLOUDSPR; v++) {
+        if (cloud_spr[v])
+            cairo_surface_destroy(cloud_spr[v]);
+        cairo_surface_t *s = cairo_image_surface_create(
+            CAIRO_FORMAT_ARGB32, CLOUD_W, CLOUD_H);
+        cairo_t *c = cairo_create(s);
+        /* soft elliptical blobs, dark bellies first, then
+         * the lit tops above them — the Python layer buys
+         * this softness with a radius-80+ blur; radial
+         * gradients bake it in here */
+        for (int pass = 0; pass < 2; pass++) {
+            const float *col = WX_CLOUD[wi][pass];
+            double r = col[0] * ntint_r, g = col[1] * ntint_g,
+                   b = col[2] * ntint_b;
+            for (int i = 0; i < 9; i++) {
+                uint32_t sd = (uint32_t)(v * 77 + pass * 13 + 5);
+                float cx = 120 + hunif(sd, (uint32_t)i) * 600;
+                float cy = (pass ? 128 : 168)
+                           + hunif(sd, (uint32_t)(i + 20)) * 60;
+                float rx = 90 + hunif(sd, (uint32_t)(i + 40))
+                           * 120;
+                float ry = rx * 0.36f;
+                cairo_save(c);
+                cairo_translate(c, cx, cy);
+                cairo_scale(c, 1.0, ry / rx);
+                cairo_pattern_t *gr =
+                    cairo_pattern_create_radial(0, 0, rx * 0.1,
+                                                0, 0, rx);
+                cairo_pattern_add_color_stop_rgba(
+                    gr, 0.0, r, g, b, pass ? 0.34 : 0.30);
+                cairo_pattern_add_color_stop_rgba(
+                    gr, 0.7, r, g, b, pass ? 0.20 : 0.17);
+                cairo_pattern_add_color_stop_rgba(
+                    gr, 1.0, r, g, b, 0.0);
+                cairo_set_source(c, gr);
+                cairo_arc(c, 0, 0, rx, 0, 6.2832);
+                cairo_fill(c);
+                cairo_pattern_destroy(gr);
+                cairo_restore(c);
+            }
+        }
+        cairo_destroy(c);
+        cairo_surface_flush(s);
+        cloud_spr[v] = s;
+    }
+    snprintf(cloud_built_wx, sizeof(cloud_built_wx), "%s",
+             wx_now);
+    cloud_built_tint[0] = ntint_r;
+    cloud_built_tint[1] = ntint_g;
+    cloud_built_tint[2] = ntint_b;
+}
+
+#define NCLOUDS 18
+#define NRAIN 150
+#define NSNOW 120
+
+static void wx_draw(cairo_t *cr) {
+    int wi = wx_idx();
+    if (wi < 0)
+        return;
+    /* clouds */
+    if (strcmp(wx_now, cloud_built_wx) != 0
+        || fabs(ntint_r - cloud_built_tint[0]) > 0.01
+        || fabs(ntint_g - cloud_built_tint[1]) > 0.01
+        || fabs(ntint_b - cloud_built_tint[2]) > 0.01)
+        cloud_sprites_build();
+    double ca = WX_CLOUD_A[wi] * (1.0 - 0.40 * dk_now);
+    for (int i = 0; i < NCLOUDS; i++) {
+        float x0 = hunif((uint32_t)i, 1) * (BW + 600);
+        float spd = 2.0f + hunif((uint32_t)i, 5) * 3.0f;
+        double x = fmod(x0 + elapsed * spd, BW + 640.0) - 320;
+        double y = 8 + hunif((uint32_t)i, 2) * 210;
+        float sc = 0.55f + hunif((uint32_t)i, 3) * 0.5f;
+        float al = (float)(ca * (0.7 + 0.3 * hunif(
+                                     (uint32_t)i, 4)));
+        cairo_save(cr);
+        cairo_translate(cr, x, y);
+        cairo_scale(cr, sc, sc);
+        cairo_set_source_surface(cr, cloud_spr[i % NCLOUDSPR],
+                                 -CLOUD_W / 2.0, -CLOUD_H / 2.0);
+        cairo_paint_with_alpha(cr, al);
+        cairo_restore(cr);
+    }
+    double pa = 1.0 - 0.30 * dk_now;
+    if (wi == 1) {
+        /* rain streaks (droplets.py: (198,220,242) a84,
+         * len 52-96, speed 760-1080, slant -0.12 — 4K) */
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_width(cr, 1.5);
+        cairo_set_source_rgba(cr, 0.776 * ntint_r,
+                              0.863 * ntint_g, 0.949 * ntint_b,
+                              0.33 * pa);
+        cairo_new_path(cr);
+        for (int i = 0; i < NRAIN; i++) {
+            float x0 = hunif((uint32_t)i, 11) * (BW + 150);
+            float y0 = hunif((uint32_t)i, 12) * (BH + 120);
+            float len = 26 + hunif((uint32_t)i, 13) * 22;
+            float spd = 380 + hunif((uint32_t)i, 14) * 160;
+            double y = fmod(y0 + elapsed * spd, BH + 120.0)
+                       - 60;
+            double x = x0 - y * 0.12;
+            cairo_move_to(cr, x, y);
+            cairo_line_to(cr, x - len * 0.22, y + len);
+        }
+        cairo_stroke(cr);
+        /* drips off the droplets (drips_layer, verbatim
+         * timing): a bead gathers at the bottom rim,
+         * swells, runs off and falls away */
+        for (int i = 0; i < ndrips; i++) {
+            uint32_t h = drip_seed[i];
+            double period = 6.0 + (h % 500) / 100.0;
+            double ph = fmod(elapsed + (h % 997) / 100.0,
+                             period);
+            if (ph > 1.7)
+                continue;
+            double R = drips[i][2], sq = drips[i][3];
+            double base_y = drips[i][1] + R * sq * 0.99;
+            double bx = drips[i][0]
+                        + ((int)((h >> 3) % 41) - 20) / 20.0
+                              * R * 0.18;
+            double r, yy, a, stretch;
+            if (ph < 0.55) {
+                double u = ph / 0.55;
+                r = 5 + 13 * u;
+                yy = base_y + r * 0.4;
+                a = 0.9;
+                stretch = 1.0;
+            } else {
+                double q = (ph - 0.55) / 1.15;
+                r = 17 - 5 * q;
+                yy = base_y + 10 + q * q * 250;
+                a = 0.95 * (1 - q * 0.7);
+                stretch = 1.0 + q * 0.9;
+            }
+            double cx = bx * 0.5, cy = yy * 0.5;
+            double rx = r * 0.5, ry = r * stretch * 0.5;
+            cairo_save(cr);
+            cairo_translate(cr, cx, cy);
+            cairo_scale(cr, 1.0, ry / rx);
+            cairo_set_source_rgba(cr, 0.804 * ntint_r,
+                                  0.886 * ntint_g,
+                                  0.965 * ntint_b,
+                                  120 * a / 255.0);
+            cairo_arc(cr, 0, 0, rx, 0, 6.2832);
+            cairo_fill(cr);
+            cairo_set_source_rgba(cr, 0.933 * ntint_r,
+                                  0.965 * ntint_g, ntint_b,
+                                  225 * a / 255.0);
+            cairo_set_line_width(cr, 2.0 / (ry / rx));
+            cairo_arc(cr, 0, 0, rx, 0, 6.2832);
+            cairo_stroke(cr);
+            cairo_restore(cr);
+        }
+    } else if (wi == 2) {
+        /* snow (droplets.py: (245,249,255) a90-175,
+         * r 3-9, speed 55-130, sway sin(t*0.7+ph)*34 — 4K) */
+        for (int i = 0; i < NSNOW; i++) {
+            float x0 = hunif((uint32_t)i, 21) * BW;
+            float y0 = hunif((uint32_t)i, 22) * (BH + 60);
+            float r = 1.5f + hunif((uint32_t)i, 23) * 3.0f;
+            float spd = 27 + hunif((uint32_t)i, 24) * 38;
+            float ph = hunif((uint32_t)i, 25) * 6.2832f;
+            double y = fmod(y0 + elapsed * spd, BH + 60.0)
+                       - 30;
+            double x = x0 + sin(elapsed * 0.7 + ph) * 17;
+            double a = (0.35 + hunif((uint32_t)i, 26) * 0.34)
+                       * pa;
+            cairo_set_source_rgba(cr, 0.961 * ntint_r,
+                                  0.976 * ntint_g, ntint_b, a);
+            cairo_arc(cr, x, y, r, 0, 6.2832);
+            cairo_fill(cr);
+        }
+    }
+}
+
 static void buffer_draw(struct buffer *b) {
     memset(b->px, 0, (size_t)BW * BH * 4);
     cairo_t *cr = b->cr;
@@ -694,6 +1011,10 @@ static void buffer_draw(struct buffer *b) {
              (float)(y * 0.5), (float)(dsize_rad[si] * grow),
              (float)(1.0 * fade));
     }
+    /* weather (Boss, 2026-12-28): above the underlay,
+     * below the glass — stack_frame's order. Clouds drift,
+     * rain streaks + drips, snow falls; clear = no-op. */
+    wx_draw(cr);
     /* golden-day sparkles (v80, Boss; sparkle pass
      * 2026-12-18, Boss: "let's make them sparkle!"): the
      * v80 twinkle was one slow shared sine at half alpha --
