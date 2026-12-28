@@ -296,21 +296,35 @@ def night_tint(hour):
     grade under the whole day: this panel's white runs cool
     (its warmest calibration, nominal D65, measures ~7000K),
     so a partial night tint stays on at all hours and the
-    night ramp climbs from the floor to full over it."""
+    night ramp climbs from the floor to full over it.
+    Luminance rule (Boss's catch, 2026-12-28): a bare channel
+    scale darkens as it warms and greys the blues — measured
+    at 0.40: sky luminance -11.5%, blue chroma halved. So
+    the scale is renormalized to hold white's luminance at
+    a target that follows the NIGHT fraction only: 1.0 by
+    day (warm at full brightness) easing to the deep tint's
+    own 0.748 at full night — which leaves the settled
+    night scale bit-identical to before."""
     h = hour % 24.0
     if h >= H_SS:
         # evening: ramp in from sunset, full by 19:00 (or, when
         # sunset falls after 19:00, 45 min after sunset)
         full_by = 19.0 if H_SS < 19.0 else H_SS + 0.75
-        f = _smooth01((h - H_SS) / max(0.05, full_by - H_SS))
+        n = _smooth01((h - H_SS) / max(0.05, full_by - H_SS))
     elif h < H_SR:
         # small hours: hold, then out over the last hour
         # before sunrise
-        f = _smooth01((H_SR - h) / 1.0)
+        n = _smooth01((H_SR - h) / 1.0)
     else:
-        f = 0.0
-    f = max(f, DAY_WARM)
-    return f, tuple(1.0 + (d - 1.0) * f for d in TINT_DEEP)
+        n = 0.0
+    f = max(n, DAY_WARM)
+    raw = tuple(1.0 + (d - 1.0) * f for d in TINT_DEEP)
+    lum_raw = 0.299 * raw[0] + 0.587 * raw[1] + 0.114 * raw[2]
+    lum_deep = 0.299 * TINT_DEEP[0] + 0.587 * TINT_DEEP[1] \
+        + 0.114 * TINT_DEEP[2]
+    lum_want = 1.0 + (lum_deep - 1.0) * n
+    k = lum_want / lum_raw if lum_raw else 1.0
+    return f, tuple(s * k for s in raw)
 
 def apply_tint(img, scale):
     """Channel-scale an image by (sr, sg, sb) via per-channel
