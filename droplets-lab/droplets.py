@@ -1144,8 +1144,12 @@ def _bottom_margin(draw, label, R, sq, sub=None):
     is the number Boss sees — negative means text crosses
     the rim."""
     _f, _l, block_h, _lh, _fs = fit_label(draw, label, R, sq)
-    bottom = -(R * 0.09 if sub else 0.0) + block_h / 2 \
-        + (R * 0.255 + 46 if sub else 0.0)
+    bottom = -(R * 0.09 if sub else 0.0) + block_h / 2
+    if sub:
+        label_w = max(draw.textlength(ln, font=_f) for ln in _l)
+        _sz, slines, lh_s, _ok = _sub_layout(
+            draw, sub, R, sq, block_h, label_w)
+        bottom += R * 0.055 + len(slines) * lh_s
     return R * sq * 0.94 - bottom
 
 
@@ -1168,43 +1172,117 @@ def choose_squash(draw, label, R, sub=None):
             return sq
     return 1.32
 
-def _sub_size(draw, sub, R, squash, block_h):
-    """The v60 sub model, shared by the draw and by layout:
-    the sub font the draw loop settles on — start at the
-    standard size, shrink x0.92 until the text fits the blob's
-    chord at the sub's own height; floor 24 px. Layout reads
-    the settled size to decide whether the DROPLET must grow
-    (Boss, 2026-12-29: a sub that only fits at the floor is
-    a droplet that's too small, not a font that's too big)."""
+def _sub_atoms(sub):
+    """Split a sub into (text, sep_before) atoms at its natural
+    joints: ' · ' segment breaks (the dot is dropped at a line
+    break, restored when the atoms share a line) and ', '
+    breaks (the comma stays with the atom before it)."""
+    atoms = []
+    for seg in sub.split(" · "):
+        pieces = seg.split(", ")
+        for pi, piece in enumerate(pieces):
+            text = piece + ("," if pi < len(pieces) - 1 else "")
+            if not atoms:
+                atoms.append((text, ""))
+            elif pi > 0:
+                atoms.append((text, " "))
+            else:
+                atoms.append((text, " · "))
+    return atoms
+
+
+def _sub_layout(draw, sub, R, squash, block_h, label_w):
+    """Sub model (Boss, 2026-12-29): one line when one line
+    honestly fits — the v60 rule, sub shrunk to its chord,
+    legible at >= 30 px. When it can't (the long ribbons:
+    Laundry's chain, Ship's holiday hours), the sub WRAPS to
+    roughly the label block's width, up to 4 lines, each line
+    inside the chord at its own height. Returns (sf_size,
+    lines, lh_s, ok): ok when the result is contained at a
+    legible size; layout grows the droplet until ok."""
+    # one line first
     sf_size = max(36, R * 0.20)
     while True:
         sf = font(sf_size, 700)
         asc_s, desc_s = sf.getmetrics()
         lh_s = (asc_s + desc_s) * 1.04
-        off_s = -(R * 0.09) + block_h / 2 + R * 0.055 + lh_s / 2
-        chord_s = 2 * R * math.sqrt(
-            max(0.0, 1 - (off_s / (R * squash)) ** 2)) * 0.88
-        if draw.textlength(sub, font=sf) <= chord_s \
-                or sf_size <= 24:
-            return sf_size
+        off = -(R * 0.09) + block_h / 2 + R * 0.055 + lh_s / 2
+        chord1 = 2 * R * math.sqrt(
+            max(0.0, 1 - (off / (R * squash)) ** 2)) * 0.88
+        if draw.textlength(sub, font=sf) <= chord1:
+            if sf_size >= 30:
+                return sf_size, [sub], lh_s, True
+            break
+        if sf_size <= 24:
+            break
         sf_size *= 0.92
+    # wrap: word tokens carrying their original separators
+    tokens = []
+    for text, sep in _sub_atoms(sub):
+        for wi, w in enumerate(text.split(" ")):
+            tokens.append((w, sep if wi == 0 else " "))
+    base = max(label_w, R * 0.95)
+    sf_size = max(36, R * 0.20)
+    while True:
+        sf = font(sf_size, 700)
+        asc_s, desc_s = sf.getmetrics()
+        lh_s = (asc_s + desc_s) * 1.04
 
+        def chord(i):
+            off = -(R * 0.09) + block_h / 2 + R * 0.055 \
+                + (i + 0.5) * lh_s
+            return 2 * R * math.sqrt(
+                max(0.0, 1 - (off / (R * squash)) ** 2)) * 0.88
+
+        def pack(target, cap_lines=True):
+            lines = []
+            cur = ""
+            for w, sep in tokens:
+                trial = (cur + sep + w) if cur else w
+                if cur and draw.textlength(trial, font=sf) \
+                        > min(target, chord(len(lines))):
+                    lines.append(cur)
+                    cur = w
+                    if cap_lines and len(lines) > 4:
+                        return None
+                    if draw.textlength(cur, font=sf) \
+                            > min(target, chord(len(lines))):
+                        return None
+                else:
+                    cur = trial
+            if cur:
+                lines.append(cur)
+            if cap_lines and len(lines) > 4:
+                return None
+            return lines
+
+        for target in (base, base * 1.3, base * 1.7,
+                       float("inf")):
+            lines = pack(target)
+            if lines is not None:
+                return sf_size, lines, lh_s, sf_size >= 30
+        if sf_size <= 24:
+            lines = pack(float("inf"), cap_lines=False) \
+                or [sub]
+            return sf_size, lines, lh_s, False
+        sf_size *= 0.92
 
 def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
                 squash=0.96):
     d = ImageDraw.Draw(img)
     fnt, lines, block_h, lh, _fs = fit_label(d, label, R, squash)
     sf = None
+    sub_lines = []
+    lh_s = 0.0
     if sub:
-        # v60: fit the sub to the blob's chord at the sub's own
-        # height — it used to be drawn at one fixed size, so on
-        # a 3-line label the sub sat low in the narrow part of
-        # the blob and spilled past the rim ("Brown wax aging"
-        # on Finish heart shelf, Boss). Same chord model and
-        # 0.88 safety factor as fit_label; floor 24 px. When
-        # even the floor overflows, layout has already grown
-        # the droplet (2026-12-29); this stays the backstop.
-        sf = font(_sub_size(d, sub, R, squash, block_h), 700)
+        # the sub wraps to the label block's width, up to 4
+        # lines, each inside its chord (Boss, 2026-12-29;
+        # model in _sub_layout). Layout has already grown the
+        # droplet until the wrap fits at a legible size.
+        label_w = max(d.textlength(ln, font=fnt) for ln in lines)
+        _sz, sub_lines, lh_s, _ok = _sub_layout(
+            d, sub, R, squash, block_h, label_w)
+        sf = font(_sz, 700)
     # done text (v76, Boss): the old DONE_NOW wash — a pale
     # blue-grey at 205 — read greenish and faint over the
     # clear done glass, and the white halo pass at full
@@ -1239,7 +1317,7 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
     # MORE ink than Nunito Sans at the same weight) but contrast:
     # the letters floated. A blurred dark pass dropped just
     # below the text grounds them against the bright bubble.
-    sub_h = R * 0.20 + R * 0.055 + 46 if sub else 0
+    sub_h = (R * 0.055 + len(sub_lines) * lh_s + 46) if sub else 0
     bx0 = max(0, int(cx - R * 1.05))
     by0 = max(0, int(y0 - 26))
     bx1 = min(W, int(cx + R * 1.05))
@@ -1253,11 +1331,12 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
                 fill=(9, 40, 62, 105))
         yy += lh
     if sub:
-        sw0 = d.textlength(sub, font=sf)
         sy0 = cy - (R * 0.09 if sub else 0) + block_h / 2 \
             + R * 0.055
-        sd.text((cx - sw0 / 2 - bx0, sy0 - by0 + 5), sub, font=sf,
-                fill=(9, 40, 62, 70))
+        for j, sl in enumerate(sub_lines):
+            sw0 = d.textlength(sl, font=sf)
+            sd.text((cx - sw0 / 2 - bx0, sy0 + j * lh_s - by0 + 5),
+                    sl, font=sf, fill=(9, 40, 62, 70))
     img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(5)),
                         (bx0, by0))
     d = ImageDraw.Draw(img)
@@ -1269,13 +1348,15 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
         d.text((cx - w_ / 2, y), ln, font=fnt, fill=ink)
         y += lh
     if sub:
-        sw_ = d.textlength(sub, font=sf)
         sy = cy - (R * 0.09 if sub else 0) + block_h / 2 + R * 0.055
-        d.text((cx - sw_ / 2, sy), sub, font=sf,
-               fill=(148, 154, 160, 150) if (ghost and not done)
-               else (SUB_NOW + (192,)) if done
-               else (DONE_NOW + (185,)) if ghost
-               else (mix(SUB_NOW, (4, 14, 20), dk) + (230,)))
+        sub_fill = (148, 154, 160, 150) if (ghost and not done) \
+            else (SUB_NOW + (192,)) if done \
+            else (DONE_NOW + (185,)) if ghost \
+            else (mix(SUB_NOW, (4, 14, 20), dk) + (230,))
+        for j, sl in enumerate(sub_lines):
+            sw_ = d.textlength(sl, font=sf)
+            d.text((cx - sw_ / 2, sy + j * lh_s), sl, font=sf,
+                   fill=sub_fill)
 
 # ---------------------------------------------------------------- threads
 
@@ -1730,15 +1811,37 @@ def _layout(hour, items):
         if spec["sub"]:
             cap_r3 = 300 if is_ghost else 440
             while R < cap_r3:
-                _bh = fit_label(scratch, spec["label"], R, sq)[2]
-                if _sub_size(scratch, spec["sub"], R, sq,
-                             _bh) >= 30:
+                _f3, _l3, _bh, _lh3, _fs3 = fit_label(
+                    scratch, spec["label"], R, sq)
+                _lw = max(scratch.textlength(ln, font=_f3)
+                          for ln in _l3)
+                _sz, _sl, _lhs, _ok = _sub_layout(
+                    scratch, spec["sub"], R, sq, _bh, _lw)
+                if _ok and _sz >= 30:
                     break
                 R += 12
                 sq = choose_squash(scratch, spec["label"], R,
                                    spec["sub"])
         nodes.append(dict(spec=spec, info=info, R=R, done=is_done,
                           ghost=is_ghost, squash=sq, x=0.0, y=0.0))
+    # masthead corner (Boss, 2026-12-29): the top-left block —
+    # weekday, date, sensor lines — is a hard boundary for
+    # droplets too, not just captions. A node whose glass
+    # enters the rect is pushed out along whichever exit is
+    # shorter; applied at every clamp site below.
+    _mast_bottom = 290 + (150 if SENSOR_LINES else 0)
+
+    def _zone_push(nd):
+        R = nd["R"]
+        ry = R * nd["squash"]
+        if nd["x"] - R < 1452 and nd["y"] - ry < _mast_bottom:
+            down = (_mast_bottom + ry) - nd["y"]
+            right = (1452 + R) - nd["x"]
+            if down <= right:
+                nd["y"] += down
+            else:
+                nd["x"] += right
+
     # the hub outranks its minis (v58, found by the feed
     # adapter's first real menu): radii are label-driven, so
     # a long-named side ("Pan-fried Bachan's canned salmon",
@@ -1918,6 +2021,7 @@ def _layout(hour, items):
                 nd["y"] = min(max(nd["y"],
                                   296 + R * nd["squash"] * 1.08),
                               H - R * nd["squash"] - 36)
+                _zone_push(nd)
     # BLOOM (Boss, v36): the relaxed layout can still huddle in
     # the middle — the packed day measured 60% of the width with
     # both edges empty. Stretch the whole constellation toward
@@ -1954,6 +2058,7 @@ def _layout(hour, items):
                 nd["y"] = min(max(nd["y"],
                                   296 + R * nd["squash"] * 1.08),
                               H - R * nd["squash"] - 36)
+                _zone_push(nd)
 
     UX0, UX1, UY0, UY1 = 60, W - 60, 300, H - 46
     for _round in range(2):
@@ -2035,6 +2140,7 @@ def _layout(hour, items):
             nd["x"] = min(max(nd["x"], nd["R"] + 46), W - nd["R"] - 46)
             nd["y"] = min(max(nd["y"], 296 + nd["R"] * nd["squash"]),
                           H - nd["R"] * nd["squash"] - 36)
+            _zone_push(nd)
         if not moved:
             break
 
@@ -2081,6 +2187,7 @@ def _layout(hour, items):
                         nd["y"],
                         296 + nd["R"] * nd["squash"]),
                         H - nd["R"] * nd["squash"] - 36)
+                    _zone_push(nd)
                 if not moved:
                     break
 
