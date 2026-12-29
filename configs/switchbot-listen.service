@@ -1,0 +1,12 @@
+[Unit]
+Description=SwitchBot outdoor meter BLE listener (passive)
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+ExecStart=/usr/bin/python3 /home/technick/board/switchbot_listen.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
