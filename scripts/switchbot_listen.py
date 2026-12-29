@@ -2,9 +2,11 @@
 """switchbot_listen.py — passive BLE listener for the SwitchBot outdoor
 thermo-hygrometer (W3400010) at 77 Breese St.
 
-The meter is never paired or connected: it broadcasts temperature,
-humidity and battery inside its BLE advertisements (service data on
-UUID 0xFD3D, manufacturer data under company id 0x0969). This daemon
+The meter is never paired or connected: it broadcasts its readings
+inside its BLE advertisements — battery in the service data on UUID
+0xFD3D, temperature and humidity in the manufacturer data under
+company id 0x0969 (both decodes verified against ground truth on
+2026-12-29; see decode_manufacturer). This daemon
 asks BlueZ (over the system D-Bus) for duplicate-data discovery,
 watches the one device address we care about, decodes each fresh
 advertisement, and keeps the latest reading in
@@ -36,29 +38,45 @@ DEVICE_TYPES = {0x54: "meter-indoor", 0x77: "meter-outdoor"}
 
 
 def decode_service(data):
-    """Decode a SwitchBot meter FD3D service-data payload.
+    """Decode the W3400010's FD3D service-data payload.
 
-    Layout (SwitchBot meter family, 6 bytes):
-      [0] device type (0x54 indoor meter, 0x77 outdoor meter)
-      [1] group / state byte
-      [2] battery percent (low 7 bits)
-      [3] temperature fraction: low nibble = tenths, bit7 = positive sign
-      [4] temperature integer part
-      [5] humidity percent (low 7 bits)
-    Returns a dict or None if the payload is not a meter reading.
+    This model only puts a 3-byte header here (verified on the bench
+    2026-12-29): [0] device type (0x77 = outdoor meter), [1] state
+    byte, [2] battery percent (low 7 bits). The live temperature and
+    humidity ride in the manufacturer payload instead.
     """
-    if len(data) < 6 or data[0] not in DEVICE_TYPES:
+    if len(data) < 3 or data[0] not in DEVICE_TYPES:
         return None
-    battery = data[2] & 0x7F
-    temp = data[4] + (data[3] & 0x0F) / 10.0
-    if not (data[3] & 0x80):
-        temp = -temp
     return {
         "device_type": DEVICE_TYPES[data[0]],
-        "battery_pct": battery,
+        "battery_pct": data[2] & 0x7F,
+    }
+
+
+def decode_manufacturer(data, mac):
+    """Decode the W3400010 manufacturer payload (company 0x0969).
+
+    Layout (12 bytes, verified against ground truth 2026-12-29 — the
+    meter equilibrating from a warm basement to a 65F bedroom):
+      [0:6]  the device's own MAC
+      [6]    rolling counter (increments per measurement cycle)
+      [7]    constant 0x0e on our unit (unassigned)
+      [8]    temperature fraction: low nibble = tenths of a degree C
+      [9]    temperature integer C: low 7 bits, bit7 set = positive
+      [10]   humidity percent (low 7 bits)
+      [11]   constant 0x00 on our unit (unassigned)
+    """
+    if len(data) < 12:
+        return None
+    if data[0:6] != bytes(int(x, 16) for x in mac.split(":")):
+        return None
+    temp = (data[9] & 0x7F) + (data[8] & 0x0F) / 10.0
+    if not (data[9] & 0x80):
+        temp = -temp
+    return {
         "temp_c": round(temp, 1),
         "temp_f": round(temp * 9.0 / 5.0 + 32.0, 1),
-        "humidity_pct": data[5] & 0x7F,
+        "humidity_pct": data[10] & 0x7F,
     }
 
 
@@ -69,6 +87,8 @@ class Listener:
         self.probe_s = probe_s
         self.latest = {}
         self.last_write = 0.0
+        self._last_payload = None
+        self._last_emit = 0.0
         self.loop = GLib.MainLoop()
         self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
 
@@ -103,27 +123,34 @@ class Listener:
         if "ServiceData" not in changed and "ManufacturerData" not in changed \
                 and "RSSI" not in changed:
             return
+        update = {}
         svc = changed.get("ServiceData", {})
-        reading = None
         if FD3D in svc:
             raw = bytes(svc[FD3D])
-            reading = decode_service(raw)
-            if reading is not None:
-                reading["service_raw"] = raw.hex()
+            part = decode_service(raw)
+            if part is not None:
+                update.update(part)
+            update["service_raw"] = raw.hex()
         man = changed.get("ManufacturerData", {})
-        if reading is None and SWITCHBOT_COMPANY in man:
-            # keep the raw manufacturer payload for later decoding work
-            self.latest["manufacturer_raw"] = bytes(
-                man[SWITCHBOT_COMPANY]).hex()
+        if SWITCHBOT_COMPANY in man:
+            raw = bytes(man[SWITCHBOT_COMPANY])
+            part = decode_manufacturer(raw, self.mac)
+            if part is not None:
+                update.update(part)
+            update["manufacturer_raw"] = raw.hex()
         if "RSSI" in changed:
-            self.latest["rssi"] = int(changed["RSSI"])
-        if reading is None:
+            update["rssi"] = int(changed["RSSI"])
+        if not update:
             return
-        reading["rssi"] = self.latest.get("rssi")
-        if "manufacturer_raw" in self.latest:
-            reading["manufacturer_raw"] = self.latest["manufacturer_raw"]
-        reading["seen_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-        self.latest.update(reading)
+        payload_key = (update.get("service_raw"),
+                       update.get("manufacturer_raw"))
+        now = time.time()
+        if payload_key == self._last_payload and now - self._last_emit < 60:
+            return  # unchanged reading; heartbeat emit at most once a minute
+        self._last_payload = payload_key
+        self._last_emit = now
+        update["seen_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        self.latest.update(update)
         self.emit()
 
     def emit(self):
