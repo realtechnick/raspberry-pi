@@ -137,6 +137,37 @@ class Listener:
                 f.write(line + "\n")
             os.replace(tmp, self.out_path)
 
+    # -- polling -------------------------------------------------------
+    def device_path(self):
+        return "/org/bluez/hci0/dev_" + self.mac.replace(":", "_")
+
+    def poll_once(self):
+        """Read BlueZ's cached properties for our device and emit on
+        change. BlueZ only signals PropertiesChanged when a value
+        actually moves, so this poll is what guarantees a current
+        reading for a sensor whose payload can sit still for minutes.
+        """
+        try:
+            res = self.bus.call_sync(
+                "org.bluez", self.device_path(),
+                "org.freedesktop.DBus.Properties", "GetAll",
+                GLib.Variant("(s)", ("org.bluez.Device1",)),
+                GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, -1, None)
+        except GLib.Error:
+            return True  # device not seen yet; keep polling
+        props = res.unpack()[0]
+        changed = {}
+        for key in ("ServiceData", "ManufacturerData", "RSSI"):
+            if key in props:
+                changed[key] = props[key]
+        self.on_properties_changed(self.bus, "org.bluez", self.device_path(),
+                                   None, None,
+                                   GLib.Variant("(sa{sv}as)",
+                                                ("org.bluez.Device1",
+                                                 changed, [])),
+                                   None)
+        return True
+
     # -- main ----------------------------------------------------------
     def run(self):
         # find our device's object path via the object manager
@@ -146,6 +177,8 @@ class Listener:
             self.on_properties_changed, None)
         self.start_discovery()
         print(f"listening for {self.mac}", flush=True)
+        self.poll_once()
+        GLib.timeout_add_seconds(5, self.poll_once)
         if self.probe_s:
             GLib.timeout_add_seconds(self.probe_s, self._quit)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._quit)
