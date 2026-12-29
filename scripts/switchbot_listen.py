@@ -97,6 +97,9 @@ class Listener:
         if not path.endswith("dev_" + self.mac.replace(":", "_")):
             return
         _iface_name, changed, _invalidated = params.unpack()
+        self.process_props(changed)
+
+    def process_props(self, changed):
         if "ServiceData" not in changed and "ManufacturerData" not in changed \
                 and "RSSI" not in changed:
             return
@@ -160,12 +163,7 @@ class Listener:
         for key in ("ServiceData", "ManufacturerData", "RSSI"):
             if key in props:
                 changed[key] = props[key]
-        self.on_properties_changed(self.bus, "org.bluez", self.device_path(),
-                                   None, None,
-                                   GLib.Variant("(sa{sv}as)",
-                                                ("org.bluez.Device1",
-                                                 changed, [])),
-                                   None)
+        self.process_props(changed)
         return True
 
     # -- main ----------------------------------------------------------
