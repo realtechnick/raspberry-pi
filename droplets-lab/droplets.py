@@ -1715,6 +1715,8 @@ def draw_pools(img, placed):
 
 GAP = 44        # droplets NEVER quite touch (Boss, v28;
                 # widened 2026-12-29 — see _reff)
+RING_GAP = 16   # hub-to-mini air: sub-droplets hug their
+                # main droplet (Boss, 2026-12-29)
 
 
 def _gap(a, b):
@@ -1959,12 +1961,56 @@ def _layout(hour, items):
         # the caption and the clock (v28: Apple behind DINNER)
         ring_ang[id(nd)] = [125, 55, 180, -125, 90, -55][idx % 6]
 
+    def _pair_need(a, b, ux, uy):
+        """How far apart two nodes' centers must stay.
+        Ring pairs (a mini and its hub): the need IS the ring
+        distance, so separation never pushes a sub-droplet
+        off its main droplet — the family stays a tight ball
+        (Boss, 2026-12-29). Family disc: an unrelated node
+        measures from a hub to the family's OUTER edge (hub
+        + ring + biggest mini), so other droplets never
+        interleave into the ring or read as part of the job;
+        they settle outside the family in their own space."""
+        if b["spec"]["part_of"] == a["spec"]["label"] \
+                or b.get("ring_of") == a["spec"]["label"]:
+            hub, mini = a, b
+        elif a["spec"]["part_of"] == b["spec"]["label"] \
+                or a.get("ring_of") == b["spec"]["label"]:
+            hub, mini = b, a
+        else:
+            hub = mini = None
+        if hub is not None:
+            d_unit = hub["R"] + mini["R"] + RING_GAP \
+                + (30 if mini["spec"]["kind"] == "tomorrow"
+                   else 0)
+            s = hub["squash"]
+            den = math.sqrt((s * ux) ** 2 + uy ** 2)
+            return d_unit * s / den if den > 1e-9 \
+                else d_unit * s
+        need = _reff(a, ux, uy) + _reff(b, ux, uy) \
+            + _gap(a, b)
+        for h_node, other in ((a, b), (b, a)):
+            sibs = [m for m in minis
+                    if (m["spec"]["part_of"]
+                        or m.get("ring_of"))
+                    == h_node["spec"]["label"]]
+            if sibs and all(other is not m for m in sibs):
+                ext = h_node["R"] + RING_GAP \
+                    + max(m["R"] for m in sibs)
+                s = h_node["squash"]
+                den = math.sqrt((s * ux) ** 2 + uy ** 2)
+                fam = ext * s / den * 1.10 if den > 1e-9 \
+                    else ext * s * 1.10
+                need = max(need, fam + _reff(other, ux, uy)
+                           + _gap(h_node, other))
+        return need
+
     def ring_point(nd):
         tgt = nd["spec"]["part_of"] or nd.get("ring_of")
         h = hubs[tgt]
         a = math.radians(ring_ang[id(nd)])
-        rr = h["R"] + nd["R"] + GAP \
-            + (44 if nd["spec"]["kind"] == "tomorrow" else 8)
+        rr = h["R"] + nd["R"] + RING_GAP \
+            + (30 if nd["spec"]["kind"] == "tomorrow" else 0)
         sibs = [m for m in minis
                 if (m["spec"]["part_of"] or m.get("ring_of")) == tgt]
         if len(sibs) > 1:
@@ -1981,7 +2027,7 @@ def _layout(hour, items):
             dmin = math.radians(min(deltas)) if deltas else 0.0
             maxR = max(m["R"] for m in sibs)
             if dmin > 0:
-                rr = max(rr, (2 * maxR + GAP)
+                rr = max(rr, (2 * maxR + 30)
                          / (2 * math.sin(dmin / 2)))
         return (h["x"] + rr * math.cos(a),
                 h["y"] + rr * math.sin(a) * h["squash"])
@@ -2007,8 +2053,7 @@ def _layout(hour, items):
                     b = alln[j]
                     dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                     d = math.hypot(dx, dy) or 0.01
-                    need = _reff(a, dx / d, dy / d) \
-                        + _reff(b, dx / d, dy / d) + _gap(a, b)
+                    need = _pair_need(a, b, dx / d, dy / d)
                     if d < need:
                         push = (need - d) * 0.5
                         ux, uy = dx / d, dy / d
@@ -2025,8 +2070,8 @@ def _layout(hour, items):
                     nd["y"] += (ay - nd["y"]) * spring
             for nd in minis:
                 tx, ty = ring_point(nd)
-                nd["x"] += (tx - nd["x"]) * 0.30
-                nd["y"] += (ty - nd["y"]) * 0.30
+                nd["x"] += (tx - nd["x"]) * 0.45
+                nd["y"] += (ty - nd["y"]) * 0.45
             for nd in alln:
                 R = nd["R"]
                 nd["x"] = min(max(nd["x"], R + 46), W - R - 46)
@@ -2049,8 +2094,7 @@ def _layout(hour, items):
                     b = alln[j]
                     dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                     d = math.hypot(dx, dy) or 0.01
-                    need = _reff(a, dx / d, dy / d) \
-                        + _reff(b, dx / d, dy / d) + _gap(a, b)
+                    need = _pair_need(a, b, dx / d, dy / d)
                     if d < need:
                         push = (need - d) * 0.5
                         ux, uy = dx / d, dy / d
@@ -2062,8 +2106,8 @@ def _layout(hour, items):
                         b["y"] += uy * push * 2 * wb
             for nd in minis:
                 tx, ty = ring_point(nd)
-                nd["x"] += (tx - nd["x"]) * 0.30
-                nd["y"] += (ty - nd["y"]) * 0.30
+                nd["x"] += (tx - nd["x"]) * 0.45
+                nd["y"] += (ty - nd["y"]) * 0.45
             if spring:
                 for nd in free:
                     ax, ay = anchors[nd["spec"]["cluster"]]
@@ -2143,7 +2187,7 @@ def _layout(hour, items):
                 dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                 d = math.hypot(dx, dy) or 0.01
                 ux, uy = dx / d, dy / d
-                need = _reff(a, ux, uy) + _reff(b, ux, uy) + _gap(a, b)
+                need = _pair_need(a, b, ux, uy)
                 if d < need:
                     push = (need - d) * 0.5
                     wa = b["mass"] / (a["mass"] + b["mass"])
@@ -2178,8 +2222,7 @@ def _layout(hour, items):
                 dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                 d = math.hypot(dx, dy) or 0.01
                 ux, uy = dx / d, dy / d
-                need = _reff(a, ux, uy) + _reff(b, ux, uy) \
-                    + _gap(a, b)
+                need = _pair_need(a, b, ux, uy)
                 if d < need:
                     push = (need - d) * 0.5
                     wa = b["mass"] / (a["mass"] + b["mass"])
@@ -2190,8 +2233,8 @@ def _layout(hour, items):
                     b["y"] += uy * push * 2 * wb
         for nd in minis:
             tx, ty = ring_point(nd)
-            nd["x"] += (tx - nd["x"]) * 0.30
-            nd["y"] += (ty - nd["y"]) * 0.30
+            nd["x"] += (tx - nd["x"]) * 0.45
+            nd["y"] += (ty - nd["y"]) * 0.45
         for nd in free:
             ax, ay = anchors[nd["spec"]["cluster"]]
             nd["x"] += (ax - nd["x"]) * 0.03
@@ -2231,8 +2274,7 @@ def _layout(hour, items):
                         dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                         d = math.hypot(dx, dy) or 0.01
                         ux, uy = dx / d, dy / d
-                        need = _reff(a, ux, uy) \
-                            + _reff(b, ux, uy) + _gap(a, b)
+                        need = _pair_need(a, b, ux, uy)
                         if d < need:
                             push = (need - d) * 0.5
                             wa = b["mass"] / (a["mass"] + b["mass"])
@@ -2283,8 +2325,7 @@ def _layout(hour, items):
                         dx, dy = b["x"] - a["x"], b["y"] - a["y"]
                         d = math.hypot(dx, dy) or 0.01
                         ux, uy = dx / d, dy / d
-                        need = _reff(a, ux, uy) \
-                            + _reff(b, ux, uy) + _gap(a, b)
+                        need = _pair_need(a, b, ux, uy)
                         if d < need:
                             push = (need - d) * 0.5
                             wa = b["mass"] / (a["mass"]
