@@ -1168,6 +1168,28 @@ def choose_squash(draw, label, R, sub=None):
             return sq
     return 1.32
 
+def _sub_size(draw, sub, R, squash, block_h):
+    """The v60 sub model, shared by the draw and by layout:
+    the sub font the draw loop settles on — start at the
+    standard size, shrink x0.92 until the text fits the blob's
+    chord at the sub's own height; floor 24 px. Layout reads
+    the settled size to decide whether the DROPLET must grow
+    (Boss, 2026-12-29: a sub that only fits at the floor is
+    a droplet that's too small, not a font that's too big)."""
+    sf_size = max(36, R * 0.20)
+    while True:
+        sf = font(sf_size, 700)
+        asc_s, desc_s = sf.getmetrics()
+        lh_s = (asc_s + desc_s) * 1.04
+        off_s = -(R * 0.09) + block_h / 2 + R * 0.055 + lh_s / 2
+        chord_s = 2 * R * math.sqrt(
+            max(0.0, 1 - (off_s / (R * squash)) ** 2)) * 0.88
+        if draw.textlength(sub, font=sf) <= chord_s \
+                or sf_size <= 24:
+            return sf_size
+        sf_size *= 0.92
+
+
 def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
                 squash=0.96):
     d = ImageDraw.Draw(img)
@@ -1179,20 +1201,10 @@ def bubble_text(img, cx, cy, R, label, sub=None, done=False, ghost=False,
         # a 3-line label the sub sat low in the narrow part of
         # the blob and spilled past the rim ("Brown wax aging"
         # on Finish heart shelf, Boss). Same chord model and
-        # 0.88 safety factor as fit_label; floor 24 px.
-        sf_size = max(36, R * 0.20)
-        while True:
-            sf = font(sf_size, 700)
-            asc_s, desc_s = sf.getmetrics()
-            lh_s = (asc_s + desc_s) * 1.04
-            off_s = -(R * 0.09) + block_h / 2 + R * 0.055 \
-                + lh_s / 2
-            chord_s = 2 * R * math.sqrt(
-                max(0.0, 1 - (off_s / (R * squash)) ** 2)) * 0.88
-            if d.textlength(sub, font=sf) <= chord_s \
-                    or sf_size <= 24:
-                break
-            sf_size *= 0.92
+        # 0.88 safety factor as fit_label; floor 24 px. When
+        # even the floor overflows, layout has already grown
+        # the droplet (2026-12-29); this stays the backstop.
+        sf = font(_sub_size(d, sub, R, squash, block_h), 700)
     # done text (v76, Boss): the old DONE_NOW wash — a pale
     # blue-grey at 205 — read greenish and faint over the
     # clear done glass, and the white halo pass at full
@@ -1708,6 +1720,23 @@ def _layout(hour, items):
             R += 12
             sq = choose_squash(scratch, spec["label"], R,
                                spec["sub"])
+        # sub containment (Boss, 2026-12-29): a sub is part of
+        # the droplet's size, not a font-shrinking problem. If
+        # the sub only fits its chord by shrinking below a
+        # legible 30 px, grow the droplet until it fits at a
+        # real size — the text stays inside the glass, always.
+        # (Step-chains still belong in minis; this is the net
+        # for everything else.)
+        if spec["sub"]:
+            cap_r3 = 300 if is_ghost else 440
+            while R < cap_r3:
+                _bh = fit_label(scratch, spec["label"], R, sq)[2]
+                if _sub_size(scratch, spec["sub"], R, sq,
+                             _bh) >= 30:
+                    break
+                R += 12
+                sq = choose_squash(scratch, spec["label"], R,
+                                   spec["sub"])
         nodes.append(dict(spec=spec, info=info, R=R, done=is_done,
                           ghost=is_ghost, squash=sq, x=0.0, y=0.0))
     # the hub outranks its minis (v58, found by the feed
