@@ -177,6 +177,23 @@ def render_frame(outline_path, out_path, hour=None):
     except Exception:
         pass
 
+    # sensor lines for the masthead (Boss, 2026-12-29): the
+    # SwitchBot listener keeps ~/board/sensors/switchbot.json
+    # fresh; a reading older than 15 minutes reads as no signal.
+    # The indoor line is a placeholder until the BME280 lands.
+    outdoor = "Outdoor temp: no signal"
+    try:
+        with open(os.path.join(os.path.dirname(outline_path),
+                               "sensors", "switchbot.json")) as f:
+            sb = json.load(f)
+        seen = datetime.strptime(sb["seen_at"], "%Y-%m-%dT%H:%M:%S%z")
+        age = (now.astimezone() - seen).total_seconds()
+        if age <= 900:
+            outdoor = f"Outdoor temp: {sb['temp_f']:.1f}\u00b0F"
+    except Exception:
+        pass
+    D.SENSOR_LINES = [outdoor, "Indoor temp: coming soon"]
+
     D.DONE_SET = done
     D.CRIT = crit
     D.DAY_TITLE = now.strftime("%A")
