@@ -1402,6 +1402,10 @@ def caption(img, cx, cy, text, size=50):
 
 DAY_TITLE = "Tuesday"
 DAY_SUB = "December 15th"   # full write-out (Boss, v42)
+# Sensor lines under the masthead (Boss, 2026-12-29): set by
+# droplets_feed from ~/board/sensors/switchbot.json each render;
+# empty list = nothing drawn (proof renders stay clean).
+SENSOR_LINES = []
 
 def title_block(img, day, subtitle, clock):
     # tucked into the top-left corner, carved in. v42 (Boss):
@@ -1429,6 +1433,18 @@ def title_block(img, day, subtitle, clock):
            fill=lerp((255,255,255),(140,175,220),dk)+(int(110-55*dk),))
     d.text((99, 212), subtitle, font=sf,
            fill=lerp((255,255,255),(186,208,232),dk)+(int(235-70*dk),))
+    # sensor lines (Boss, 2026-12-29): same carved treatment as
+    # the date, a step smaller, stacked under it. Content is
+    # droplets_feed's call (SENSOR_LINES); drawing lives here so
+    # the composite and split paths match.
+    lf = font(46, 700)
+    for i, line in enumerate(SENSOR_LINES):
+        ly = 284 + 58 * i
+        d.text((99, ly - 3), line, font=lf, fill=(8, 64, 92, 205))
+        d.text((99, ly + 2), line, font=lf,
+               fill=lerp((255,255,255),(140,175,220),dk)+(int(110-55*dk),))
+        d.text((99, ly), line, font=lf,
+               fill=lerp((255,255,255),(186,208,232),dk)+(int(235-70*dk),))
     # clock pill, top right — which moment of the day this frame
     # is. v45 (Boss): the text sat off-center (drawn from its
     # top-left corner by PIL's default anchor, so the glyph box
@@ -2056,7 +2072,11 @@ def _layout(hour, items):
     # are filters, not scores: candidates that intersect a
     # zone (plus a 12 px moat) are rejected outright, and
     # the pill shrinks until it fits somewhere legal.
-    HARD = [(30 - 12, 16 - 12, 1320 + 12, 278 + 12),
+    # the title zone grows when the masthead carries its
+    # sensor lines (2026-12-29): two lines under the date end
+    # at ~396, so the hard floor follows them down.
+    _title_bottom = 278 + (130 if SENSOR_LINES else 0)
+    HARD = [(30 - 12, 16 - 12, 1320 + 12, _title_bottom + 12),
             (3330 - 12, 36 - 12, 3816 + 12, 200 + 12)]
 
     def crosses(cx, cy, hw, hh):
