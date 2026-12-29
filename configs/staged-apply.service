@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply staged next-day board pack (staged-at-wake)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/board/apply_staged.sh
