@@ -1950,6 +1950,11 @@ def _layout(hour, items):
     minis = [nd for nd in nodes
              if nd["spec"]["part_of"] or nd.get("ring_of")]
     ring_ang, seen = {}, {}
+    fam_n = {}
+    for nd in minis:
+        if nd["spec"]["kind"] != "tomorrow":
+            h = nd["spec"]["part_of"] or nd.get("ring_of")
+            fam_n[h] = fam_n.get(h, 0) + 1
     for nd in minis:
         h = nd["spec"]["part_of"] or nd.get("ring_of")
         if nd["spec"]["kind"] == "tomorrow":
@@ -1957,9 +1962,18 @@ def _layout(hour, items):
             continue
         idx = seen.get(h, 0)
         seen[h] = idx + 1
-        # sides and below first — a mini above the hub crowds
-        # the caption and the clock (v28: Apple behind DINNER)
-        ring_ang[id(nd)] = [125, 55, 180, -125, 90, -55][idx % 6]
+        if fam_n.get(h, 0) >= 4:
+            # big families spread EVENLY (Boss, 2026-12-29):
+            # the hand-tuned set has 35-degree pairs, and at
+            # hug distance two minis 35 degrees apart cannot
+            # both fit — the ring blew out to fit them and
+            # the threads stretched. Even spacing lets every
+            # sub-droplet sit at hug distance at once.
+            ring_ang[id(nd)] = 90 - idx * (360.0 / fam_n[h])
+        else:
+            # sides and below first — a mini above the hub
+            # crowds the caption and the clock (v28)
+            ring_ang[id(nd)] = [125, 55, 180, -125, 90, -55][idx % 6]
 
     def _pair_need(a, b, ux, uy):
         """How far apart two nodes' centers must stay.
@@ -1980,13 +1994,16 @@ def _layout(hour, items):
         else:
             hub = mini = None
         if hub is not None:
-            d_unit = hub["R"] + mini["R"] + RING_GAP \
-                + (30 if mini["spec"]["kind"] == "tomorrow"
-                   else 0)
-            s = hub["squash"]
-            den = math.sqrt((s * ux) ** 2 + uy ** 2)
-            return d_unit * s / den if den > 1e-9 \
-                else d_unit * s
+            # hug distance in the pair's actual direction:
+            # the two glasses' bulged radii plus a breath of
+            # air — very close, never touching, whatever the
+            # two squashes are (the old unit-space ring math
+            # let a tall mini kiss the hub: Dry laundry,
+            # Boss 2026-12-29)
+            air = 40 if mini["spec"]["kind"] == "tomorrow" \
+                else 10
+            return _reff(hub, ux, uy) + _reff(mini, ux, uy) \
+                + air
         need = _reff(a, ux, uy) + _reff(b, ux, uy) \
             + _gap(a, b)
         for h_node, other in ((a, b), (b, a)):
@@ -2009,28 +2026,27 @@ def _layout(hour, items):
         tgt = nd["spec"]["part_of"] or nd.get("ring_of")
         h = hubs[tgt]
         a = math.radians(ring_ang[id(nd)])
-        rr = h["R"] + nd["R"] + RING_GAP \
-            + (30 if nd["spec"]["kind"] == "tomorrow" else 0)
+        ux, uy = math.cos(a), math.sin(a)
+        air = 40 if nd["spec"]["kind"] == "tomorrow" else 10
+        rr = _reff(h, ux, uy) + _reff(nd, ux, uy) + air
         sibs = [m for m in minis
                 if (m["spec"]["part_of"] or m.get("ring_of")) == tgt]
         if len(sibs) > 1:
             # the ring must also fit the minis NEXT to each
-            # other: with tight angle pairs (~35 deg) the chord
-            # between neighbours is only ~0.6 of the radius, so
-            # a hub-hugging ring crowds them (v36 bloom exposed
-            # it: Meatballs/Tiramisu at 6 px)
+            # other: the chord between neighbours at ring
+            # radius rr is 2*rr*sin(dmin/2) — grow rr until
+            # the tightest pair fits side by side (v36)
             angs = sorted(ring_ang[id(m)] for m in sibs)
             deltas = [angs[i + 1] - angs[i]
                       for i in range(len(angs) - 1)]
             deltas.append(angs[0] + 360 - angs[-1])
             deltas = [d for d in deltas if d > 0]
             dmin = math.radians(min(deltas)) if deltas else 0.0
-            maxR = max(m["R"] for m in sibs)
+            maxRe = max(_reff(m, ux, uy) for m in sibs)
             if dmin > 0:
-                rr = max(rr, (2 * maxR + 30)
+                rr = max(rr, (2 * maxRe + GAP)
                          / (2 * math.sin(dmin / 2)))
-        return (h["x"] + rr * math.cos(a),
-                h["y"] + rr * math.sin(a) * h["squash"])
+        return (h["x"] + ux * rr, h["y"] + uy * rr)
 
     free = [nd for nd in nodes
             if not (nd["spec"]["part_of"] or nd.get("ring_of"))]
@@ -2258,8 +2274,8 @@ def _layout(hour, items):
         gx1 = max(nd["x"] + nd["R"] for nd in alln)
         gy0 = min(nd["y"] - nd["R"] * nd["squash"] for nd in alln)
         gy1 = max(nd["y"] + nd["R"] * nd["squash"] for nd in alln)
-        sx = min((W - 92) / max(1.0, gx1 - gx0), 1.20)
-        sy = min((H - 46 - 300) / max(1.0, gy1 - gy0), 1.20)
+        sx = min((W - 92) / max(1.0, gx1 - gx0), 1.15)
+        sy = min((H - 200 - 300) / max(1.0, gy1 - gy0), 1.15)
         if sx > 1.02 or sy > 1.02:
             cxm, cym = (gx0 + gx1) / 2, (gy0 + gy1) / 2
             for nd in alln:
@@ -2301,6 +2317,45 @@ def _layout(hour, items):
                     _zone_push(nd)
                 if not moved:
                     break
+            # re-settle (Boss, 2026-12-29): the expansion
+            # flings light strays — the kitchen cabinet rode
+            # it to the far left and strangled the OUT &
+            # ABOUT pill. A short settle with real springs
+            # brings strays home to their clusters while the
+            # separation oracle keeps every gap the spread
+            # bought.
+            for _ in range(80):
+                for i in range(len(alln)):
+                    a = alln[i]
+                    for j in range(i + 1, len(alln)):
+                        b = alln[j]
+                        dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                        d = math.hypot(dx, dy) or 0.01
+                        ux, uy = dx / d, dy / d
+                        need = _pair_need(a, b, ux, uy)
+                        if d < need:
+                            push = (need - d) * 0.5
+                            wa = b["mass"] / (a["mass"] + b["mass"])
+                            wb = a["mass"] / (a["mass"] + b["mass"])
+                            a["x"] -= ux * push * 2 * wa
+                            a["y"] -= uy * push * 2 * wa
+                            b["x"] += ux * push * 2 * wb
+                            b["y"] += uy * push * 2 * wb
+                for nd in minis:
+                    tx, ty = ring_point(nd)
+                    nd["x"] += (tx - nd["x"]) * 0.45
+                    nd["y"] += (ty - nd["y"]) * 0.45
+                for nd in free:
+                    ax, ay = anchors[nd["spec"]["cluster"]]
+                    nd["x"] += (ax - nd["x"]) * 0.02
+                    nd["y"] += (ay - nd["y"]) * 0.02
+                for nd in alln:
+                    nd["x"] = min(max(nd["x"], nd["R"] + 46),
+                                  W - nd["R"] - 46)
+                    nd["y"] = min(max(
+                        nd["y"], 296 + nd["R"] * nd["squash"]),
+                        H - nd["R"] * nd["squash"] - 36)
+                    _zone_push(nd)
 
     # COMPLETE DAY (v80, Boss): when the whole day is done,
     # the droplets come together — every one of today's
