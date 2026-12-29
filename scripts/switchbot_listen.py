@@ -171,7 +171,26 @@ class Listener:
     def device_path(self):
         return "/org/bluez/hci0/dev_" + self.mac.replace(":", "_")
 
+    def adapter_discovering(self):
+        try:
+            res = self.bus.call_sync(
+                "org.bluez", "/org/bluez/hci0",
+                "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", ("org.bluez.Adapter1", "Discovering")),
+                GLib.VariantType("(v)"), Gio.DBusCallFlags.NONE, -1, None)
+            return bool(res.unpack()[0])
+        except GLib.Error:
+            return False
+
     def poll_once(self):
+        # Discovery is a shared adapter resource: another client
+        # stopping (a bluetoothctl scan, a probe) can end it under us,
+        # and BlueZ then expires the device object. Re-assert it.
+        if not self.adapter_discovering():
+            try:
+                self.start_discovery()
+            except GLib.Error:
+                pass
         """Read BlueZ's cached properties for our device and emit on
         change. BlueZ only signals PropertiesChanged when a value
         actually moves, so this poll is what guarantees a current
