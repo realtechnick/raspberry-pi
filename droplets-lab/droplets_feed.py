@@ -181,7 +181,7 @@ def render_frame(outline_path, out_path, hour=None):
     # SwitchBot listener keeps ~/board/sensors/switchbot.json
     # fresh; a reading older than 15 minutes reads as no signal.
     # The indoor line is a placeholder until the BME280 lands.
-    outdoor = "Outdoor temp: no signal"
+    outdoor = "Outdoor: no signal"
     try:
         with open(os.path.join(os.path.dirname(outline_path),
                                "sensors", "switchbot.json")) as f:
@@ -189,7 +189,8 @@ def render_frame(outline_path, out_path, hour=None):
         seen = datetime.strptime(sb["seen_at"], "%Y-%m-%dT%H:%M:%S%z")
         age = (now.astimezone() - seen).total_seconds()
         if age <= 900:
-            outdoor = f"Outdoor temp: {sb['temp_f']:.1f}\u00b0F"
+            outdoor = (f"Outdoor: {sb['temp_f']:.1f}\u00b0F"
+                       f" \u00b7 {sb['humidity_pct']}%")
     except Exception:
         pass
     D.SENSOR_LINES = [outdoor, "Indoor temp: coming soon"]
