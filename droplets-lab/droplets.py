@@ -1628,7 +1628,7 @@ def apply_theme(name):
     THEME = name
 
 CLUSTERS = {
-    "out":      dict(color=BLUE,   anchor=(790, 830),  peak=10.5,
+    "out":      dict(color=BLUE,   anchor=(660, 900),  peak=10.5,
                      sigma=2.6, floor=0.85),
     "home":     dict(color=VIOLET, anchor=(1920, 810), peak=14.5,
                      sigma=2.8, floor=0.85),
@@ -1713,7 +1713,8 @@ def draw_pools(img, placed):
         spr = _glow_sprite(size, info["color"], 52, power=1.5)
         img.alpha_composite(spr, (int(cxp - rad), int(cyp - rad)))
 
-GAP = 30        # droplets NEVER quite touch (Boss, v28)
+GAP = 44        # droplets NEVER quite touch (Boss, v28;
+                # widened 2026-12-29 — see _reff)
 
 
 def _gap(a, b):
@@ -1744,13 +1745,19 @@ def _reff(nd, ux, uy):
     (v49) reach further vertically than the old circular
     separation assumed, so the no-touch rule measures this
     instead of R alone."""
+    # the drawn glass bulges past this ellipse — the blob
+    # harmonics push the outline out by up to ~10% of R
+    # depending on direction (Boss, 2026-12-29: pairs parked
+    # at the ellipse minimum were visibly kissing). Measure
+    # separation against the bulged radius so the no-touch
+    # rule holds for the glass as drawn, not the model.
     s = nd["squash"]
     if abs(s - 1.0) < 1e-9:
-        return nd["R"]
+        return nd["R"] * 1.10
     den = math.sqrt((s * ux) ** 2 + uy ** 2)
     if den < 1e-9:      # coincident nodes: direction undefined
-        return nd["R"] * s
-    return nd["R"] * s / den
+        return nd["R"] * s * 1.10
+    return nd["R"] * s / den * 1.10
 
 def _layout(hour, items):
     """Dynamic placement (Boss, v28): items seed around their
@@ -2195,6 +2202,63 @@ def _layout(hour, items):
             nd["y"] = min(max(nd["y"], 296 + nd["R"] * nd["squash"]),
                           H - nd["R"] * nd["squash"] - 36)
             _zone_push(nd)
+
+    # spread (Boss, 2026-12-29): use the whole board. The
+    # settled constellation is scaled outward — expand-only,
+    # capped per axis — until it fills the usable rect, then
+    # a final clearance runs with the springs barely on, so
+    # the spread survives but nothing touches and clusters
+    # stay coherent. The corner zones still rule: clamps and
+    # the zone push run inside the clearance.
+    if len(alln) > 1:
+        gx0 = min(nd["x"] - nd["R"] for nd in alln)
+        gx1 = max(nd["x"] + nd["R"] for nd in alln)
+        gy0 = min(nd["y"] - nd["R"] * nd["squash"] for nd in alln)
+        gy1 = max(nd["y"] + nd["R"] * nd["squash"] for nd in alln)
+        sx = min((W - 92) / max(1.0, gx1 - gx0), 1.20)
+        sy = min((H - 46 - 300) / max(1.0, gy1 - gy0), 1.20)
+        if sx > 1.02 or sy > 1.02:
+            cxm, cym = (gx0 + gx1) / 2, (gy0 + gy1) / 2
+            for nd in alln:
+                nd["x"] = cxm + (nd["x"] - cxm) * sx
+                nd["y"] = cym + (nd["y"] - cym) * sy
+            for _ in range(160):
+                moved = False
+                for i in range(len(alln)):
+                    a = alln[i]
+                    for j in range(i + 1, len(alln)):
+                        b = alln[j]
+                        dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                        d = math.hypot(dx, dy) or 0.01
+                        ux, uy = dx / d, dy / d
+                        need = _reff(a, ux, uy) \
+                            + _reff(b, ux, uy) + _gap(a, b)
+                        if d < need:
+                            push = (need - d) * 0.5
+                            wa = b["mass"] / (a["mass"] + b["mass"])
+                            wb = a["mass"] / (a["mass"] + b["mass"])
+                            a["x"] -= ux * push * 2 * wa
+                            a["y"] -= uy * push * 2 * wa
+                            b["x"] += ux * push * 2 * wb
+                            b["y"] += uy * push * 2 * wb
+                            moved = True
+                for nd in minis:
+                    tx, ty = ring_point(nd)
+                    nd["x"] += (tx - nd["x"]) * 0.30
+                    nd["y"] += (ty - nd["y"]) * 0.30
+                for nd in free:
+                    ax, ay = anchors[nd["spec"]["cluster"]]
+                    nd["x"] += (ax - nd["x"]) * 0.003
+                    nd["y"] += (ay - nd["y"]) * 0.003
+                for nd in alln:
+                    nd["x"] = min(max(nd["x"], nd["R"] + 46),
+                                  W - nd["R"] - 46)
+                    nd["y"] = min(max(
+                        nd["y"], 296 + nd["R"] * nd["squash"]),
+                        H - nd["R"] * nd["squash"] - 36)
+                    _zone_push(nd)
+                if not moved:
+                    break
 
     # COMPLETE DAY (v80, Boss): when the whole day is done,
     # the droplets come together — every one of today's
