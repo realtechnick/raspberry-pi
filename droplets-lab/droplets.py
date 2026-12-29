@@ -1987,7 +1987,12 @@ def _layout(hour, items):
     # springs live throughout, the two forces equilibrate a few
     # px short of the gap (measured: min gap 2–6 px, v28 first cut)
     for phase in range(2):
-        spring = 0.035 if phase == 0 else 0.0
+        # the anchor spring never fully lets go (Boss,
+        # 2026-12-29): with it off in phase 2, separation
+        # shoves could exile a node from its cluster for good
+        # — the kitchen cabinet ended up parked across the
+        # board from the home family it belongs to.
+        spring = 0.035 if phase == 0 else 0.012
         for _ in range(220):
             for i in range(len(alln)):
                 a = alln[i]
@@ -2029,7 +2034,7 @@ def _layout(hour, items):
     # uniformly as far as the no-touch gap allows. The day uses
     # the full span of the screen, spacing stays comfortable,
     # and the type stays BIG (Kelsie's rule).
-    def _separate(iters):
+    def _separate(iters, spring=0.012):
         for _ in range(iters):
             for i in range(len(alln)):
                 a = alln[i]
@@ -2052,6 +2057,11 @@ def _layout(hour, items):
                 tx, ty = ring_point(nd)
                 nd["x"] += (tx - nd["x"]) * 0.30
                 nd["y"] += (ty - nd["y"]) * 0.30
+            if spring:
+                for nd in free:
+                    ax, ay = anchors[nd["spec"]["cluster"]]
+                    nd["x"] += (ax - nd["x"]) * spring
+                    nd["y"] += (ay - nd["y"]) * spring
             for nd in alln:
                 R = nd["R"]
                 nd["x"] = min(max(nd["x"], R + 46), W - R - 46)
@@ -2066,8 +2076,8 @@ def _layout(hour, items):
         x1 = max(nd["x"] + nd["R"] for nd in alln)
         y0 = min(nd["y"] - nd["R"] * nd["squash"] for nd in alln)
         y1 = max(nd["y"] + nd["R"] * nd["squash"] for nd in alln)
-        sx = min((UX1 - UX0) / max(1.0, x1 - x0), 1.45)
-        sy = min((UY1 - UY0) / max(1.0, y1 - y0), 1.45)
+        sx = min((UX1 - UX0) / max(1.0, x1 - x0), 1.30)
+        sy = min((UY1 - UY0) / max(1.0, y1 - y0), 1.30)
         if sx > 1.03 or sy > 1.03:
             cxm, cym = (x0 + x1) / 2, (y0 + y1) / 2
             for nd in alln:
@@ -2143,6 +2153,48 @@ def _layout(hour, items):
             _zone_push(nd)
         if not moved:
             break
+
+    # settle (Boss, 2026-12-29): BLOOM's stretch and radius
+    # inflation leave clusters smeared — today the whole home
+    # family slid to the right edge, dinner got cornered, and
+    # the kitchen cabinet sat exiled on the far left. Final
+    # word: the same full-deficit separation, but with the
+    # anchor springs LIVE, so every free node is pulled back
+    # toward its cluster's home while the no-touch rule holds.
+    # Clusters end coherent and near their anchors; the board
+    # stays organic, it just doesn't drift apart.
+    for _ in range(120):
+        for i in range(len(alln)):
+            a = alln[i]
+            for j in range(i + 1, len(alln)):
+                b = alln[j]
+                dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                d = math.hypot(dx, dy) or 0.01
+                ux, uy = dx / d, dy / d
+                need = _reff(a, ux, uy) + _reff(b, ux, uy) \
+                    + _gap(a, b)
+                if d < need:
+                    push = (need - d) * 0.5
+                    wa = b["mass"] / (a["mass"] + b["mass"])
+                    wb = a["mass"] / (a["mass"] + b["mass"])
+                    a["x"] -= ux * push * 2 * wa
+                    a["y"] -= uy * push * 2 * wa
+                    b["x"] += ux * push * 2 * wb
+                    b["y"] += uy * push * 2 * wb
+        for nd in minis:
+            tx, ty = ring_point(nd)
+            nd["x"] += (tx - nd["x"]) * 0.30
+            nd["y"] += (ty - nd["y"]) * 0.30
+        for nd in free:
+            ax, ay = anchors[nd["spec"]["cluster"]]
+            nd["x"] += (ax - nd["x"]) * 0.03
+            nd["y"] += (ay - nd["y"]) * 0.03
+        for nd in alln:
+            nd["x"] = min(max(nd["x"], nd["R"] + 46),
+                          W - nd["R"] - 46)
+            nd["y"] = min(max(nd["y"], 296 + nd["R"] * nd["squash"]),
+                          H - nd["R"] * nd["squash"] - 36)
+            _zone_push(nd)
 
     # COMPLETE DAY (v80, Boss): when the whole day is done,
     # the droplets come together — every one of today's
@@ -2267,6 +2319,8 @@ def _layout(hour, items):
         disp = "out & about" if key == "out" else key
         cxp = sum(nd["x"] for nd in group) / len(group)
         top = min(nd["y"] - nd["R"] * nd["squash"] for nd in group)
+        bottom = max(nd["y"] + nd["R"] * nd["squash"]
+                     for nd in group)
         grid = [(dx, dy)
                 for dy in (0, -85, -170, -255, 95, 190, -340, 285,
                            380, -425, -42, 42, -128, 140, -510, 475)
@@ -2294,7 +2348,23 @@ def _layout(hour, items):
                                     font=font(size, 800))
             hw = tw / 2 + 40 * k
             hh = 70 * k
-            base = (min(max(cxp, hw + 30), W - hw - 30), top - 100)
+            if key in ("together", "nick", "kelsie"):
+                # bottom-row captions live UNDER their cluster
+                # (Boss, 2026-12-29), biased to their corners:
+                # together bottom-left, nick bottom-center,
+                # kelsie bottom-right — which also frees the
+                # space above the bottom clusters.
+                if key == "together":
+                    bx = cxp * 0.5 + (hw + 330) * 0.5
+                elif key == "kelsie":
+                    bx = cxp * 0.5 + (W - hw - 330) * 0.5
+                else:
+                    bx = cxp * 0.5 + (W / 2) * 0.5
+                base = (min(max(bx, hw + 30), W - hw - 30),
+                        bottom + 100)
+            else:
+                base = (min(max(cxp, hw + 30), W - hw - 30),
+                        top - 100)
             for dx, dy in grid:
                 cx = min(max(base[0] + dx, hw + 30), W - hw - 30)
                 cy = min(max(base[1] + dy, hh + 16), H - hh - 16)
