@@ -222,6 +222,47 @@ def render_frame(outline_path, out_path, hour=None):
     fg.save(out_path + ".fg_tmp.png")
     os.replace(out_path + ".fg_tmp.png",
                os.path.join(split_dir, "fg.png"))
+    # thank-you bubble pops (Boss, 2026-12-30): a droplet
+    # that transitioned open->done since the previous render
+    # of the SAME day releases one bubble, formed from its
+    # own done-glow; bubbled animates it. State lives beside
+    # threads.json; a new day resets the baseline, so a fresh
+    # pack never pops the items it arrived with already done.
+    import time as _time
+    pops = []
+    try:
+        state_path = os.path.join(split_dir, "pops_state.json")
+        day_key = now.strftime("%Y-%m-%d")
+        prev = None
+        try:
+            with open(state_path) as f:
+                st = json.load(f)
+            if st.get("day") == day_key:
+                prev = set(st.get("done") or [])
+        except Exception:
+            prev = None
+        if prev is not None:
+            spots = {s[0]: s for s in D.LABEL_SPOTS}
+            fresh = sorted(done - prev,
+                           key=lambda l: (l != dish, l))
+            for label in fresh[:3]:
+                s = spots.get(label)
+                if not s:
+                    continue
+                if D.COMPLETE_DAY:
+                    col = (255, 176, 66)
+                elif label in crit:
+                    col = (240, 70, 48)
+                else:
+                    col = (46, 196, 104)
+                pops.append([round(s[1]), round(s[2]),
+                             round(s[3]), col[0], col[1],
+                             col[2], round(_time.time(), 1)])
+        with open(state_path + ".tmp", "w") as f:
+            json.dump({"day": day_key, "done": sorted(done)}, f)
+        os.replace(state_path + ".tmp", state_path)
+    except Exception:
+        pops = []
     import zlib as _zl
     data = dict(
         threads=[dict(frm=p["frm"], to=p["to"],
@@ -243,6 +284,7 @@ def render_frame(outline_path, out_path, hour=None):
                   for (x, y, sz, ph) in D.SPARKLE_SPOTS],
         bands=[[by, amp, col[0], col[1], col[2], a, th]
                for (by, amp, col, a, th) in D.RIBBONS],
+        pops=pops,
         complete=1 if D.COMPLETE_DAY else 0,
         dk=D.darkness(hour),
         tint=[round(x, 3) for x in tscale])
