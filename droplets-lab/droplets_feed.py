@@ -243,8 +243,9 @@ def render_frame(outline_path, out_path, hour=None):
             prev = None
         if prev is not None:
             spots = {s[0]: s for s in D.LABEL_SPOTS}
+            dish_label = (outline.get("dinner") or {}).get("dish")
             fresh = sorted(done - prev,
-                           key=lambda l: (l != dish, l))
+                           key=lambda l: (l != dish_label, l))
             for label in fresh[:3]:
                 s = spots.get(label)
                 if not s:
