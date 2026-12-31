@@ -2885,6 +2885,7 @@ def _snow_caps(img, placed):
 
 DRIP_SPOTS = []
 BLOB_SPOTS = []
+LABEL_SPOTS = []
 COMPLETE_DAY = False
 
 # Aurora ribbon spec (Boss, 2026-12-18): (base_y, amp,
@@ -3090,11 +3091,16 @@ def render_stack(hour, variant="pools", items=None,
     COMPLETE_DAY = _day_complete(specs)
     placed = _place(hour, specs)
     global THREAD_PATHS, WX_NOW, DRIP_SPOTS, BLOB_SPOTS
+    global LABEL_SPOTS
     THREAD_PATHS = _thread_paths(placed, specs)
     WX_NOW = weather
     DRIP_SPOTS = [(p[3], p[4], p[5], p[8], p[0]) for p in placed
                   if p[5] > 140 and not p[7]]
     BLOB_SPOTS = [(p[3], p[4], p[5], p[8]) for p in placed]
+    # every droplet with its label, for the feed's pop
+    # origins (Boss, 2026-12-30): (label, x, y, R, squash)
+    LABEL_SPOTS = [(p[0], p[3], p[4], p[5], p[8])
+                   for p in placed]
     SPARKLE_SPOTS = _sparkle_points(placed) \
         if COMPLETE_DAY else []
     bg = background(hour, variant, with_underlay=False,
