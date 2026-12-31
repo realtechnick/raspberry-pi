@@ -98,6 +98,25 @@ static int nthreads;
 static float blobs[MAX_BLOBS][4]; /* cx, cy, R, squash (4K) */
 static float sparkles[MAX_SPARKLES][4]; /* x, y, size, phase (4K) */
 static int nsparkles = 0;
+/* thank-you bubble pops (Boss, 2026-12-30): the renderer
+ * exports [x, y, R, r, g, b, born] in threads.json when a
+ * droplet completes; the droplet's own done-glow gathers,
+ * lifts off and forms a glass bubble in that color, which
+ * rises and bursts into sparkles of the same color */
+#define MAX_POPS 4
+static float pop_defs[MAX_POPS][6];
+static double pop_born[MAX_POPS]; /* epoch s; float can't hold it */
+static int npop_defs = 0;
+struct pop {
+    int active;
+    double t0;
+    float x, y, R;      /* droplet center + radius (4K) */
+    float r, g, b;      /* the droplet's glow color 0..1 */
+    double bx, by, br;  /* bubble center + radius (buffer) */
+};
+static struct pop pops[MAX_POPS];
+static double pop_played[16];
+static int npop_played = 0;
 /* aurora bands (Boss, 2026-12-18): base_y, amp, r, g, b,
  * alpha, thick (4K space) — exported by the renderer via
  * threads.json; animated live below */
@@ -288,6 +307,82 @@ static void load_threads(void) {
                     sparkles[nsparkles][i] = (float)v[i];
                 nsparkles++;
                 q = qq;
+            }
+        }
+    }
+    /* pops: [[x, y, R, r, g, b, born], ...] — completion
+     * events from the renderer (Boss, 2026-12-30) */
+    npop_defs = 0;
+    const char *pop_at = strstr(buf, "\"pops\"");
+    if (pop_at) {
+        const char *start = strchr(pop_at, '[');
+        if (start) {
+            int depth = 0;
+            const char *end = start;
+            for (; *end; end++) {
+                if (*end == '[')
+                    depth++;
+                else if (*end == ']' && --depth == 0)
+                    break;
+            }
+            const char *q = start;
+            while (q < end && npop_defs < MAX_POPS) {
+                double v[7];
+                const char *qq = q;
+                int ok = 1;
+                for (int i = 0; i < 7; i++) {
+                    qq = next_num(qq, &v[i]);
+                    if (!qq || qq > end) {
+                        ok = 0;
+                        break;
+                    }
+                }
+                if (!ok)
+                    break;
+                for (int i = 0; i < 6; i++)
+                    pop_defs[npop_defs][i] = (float)v[i];
+                pop_born[npop_defs] = v[6];
+                npop_defs++;
+                q = qq;
+            }
+        }
+    }
+    /* activate fresh pops: born within the last 45 s and
+     * never played. Every seen born is remembered either
+     * way, so a restart never replays history. */
+    {
+        double now_s = (double)time(NULL);
+        for (int i = 0; i < npop_defs; i++) {
+            double born = pop_born[i];
+            int seen = 0;
+            for (int j = 0; j < npop_played; j++)
+                if (pop_played[j] == born) {
+                    seen = 1;
+                    break;
+                }
+            if (seen)
+                continue;
+            pop_played[npop_played % 16] = born;
+            npop_played++;
+            if (born < now_s - 45.0 || born > now_s + 5.0)
+                continue;
+            for (int j = 0; j < MAX_POPS; j++) {
+                if (pops[j].active)
+                    continue;
+                pops[j].active = 1;
+                pops[j].t0 = elapsed;
+                pops[j].x = pop_defs[i][0];
+                pops[j].y = pop_defs[i][1];
+                pops[j].R = pop_defs[i][2];
+                pops[j].r = pop_defs[i][3] / 255.0f;
+                pops[j].g = pop_defs[i][4] / 255.0f;
+                pops[j].b = pop_defs[i][5] / 255.0f;
+                fprintf(stderr, "bubbled: pop! glow "
+                        "(%.2f, %.2f, %.2f) at (%.0f, %.0f) "
+                        "R %.0f\n", pops[j].r, pops[j].g,
+                        pops[j].b, pops[j].x, pops[j].y,
+                        pops[j].R);
+                break;
             }
         }
     }
@@ -910,6 +1005,134 @@ static void wx_draw(cairo_t *cr) {
     }
 }
 
+/* thank-you bubbles (Boss, 2026-12-30): three beats —
+ * the droplet's done-glow gathers and a sphere of it forms
+ * at the droplet's top (0.55 s), the formed glass bubble
+ * rises, lit from inside by that glow (2.45 s), then it
+ * bursts into sparkles of the same color (0.8 s). Drawn in
+ * buffer space (4K x 0.5) like everything else here. */
+static void pops_draw(cairo_t *cr) {
+    for (int j = 0; j < MAX_POPS; j++) {
+        struct pop *p = &pops[j];
+        if (!p->active)
+            continue;
+        double t = elapsed - p->t0;
+        if (t >= 3.8) {
+            p->active = 0;
+            continue;
+        }
+        double R = p->R, x = p->x, y = p->y;
+        double pr = p->r * ntint_r, pg = p->g * ntint_g,
+               pb = p->b * ntint_b;
+        double phase = p->x * 0.01 + p->y * 0.013;
+        if (t < 0.55) {
+            double u = t / 0.55;
+            double gx = x * 0.5, gy = (y + R * 0.30) * 0.5;
+            double gr = R * (0.30 + 0.22 * u) * 0.5;
+            cairo_pattern_t *g = cairo_pattern_create_radial(
+                gx, gy, 0, gx, gy, gr);
+            cairo_pattern_add_color_stop_rgba(g, 0.0, pr, pg,
+                                              pb, 0.40 * u);
+            cairo_pattern_add_color_stop_rgba(g, 1.0, pr, pg,
+                                              pb, 0.0);
+            cairo_set_source(cr, g);
+            cairo_arc(cr, gx, gy, gr, 0, 6.2832);
+            cairo_fill(cr);
+            cairo_pattern_destroy(g);
+            double bx = x * 0.5, by = (y - R * 0.72) * 0.5;
+            double br = R * 0.30 * u * 0.5;
+            if (br > 1.0) {
+                cairo_pattern_t *g2 =
+                    cairo_pattern_create_radial(
+                        bx, by + br * 0.3, 0, bx, by, br);
+                cairo_pattern_add_color_stop_rgba(
+                    g2, 0.0, pr, pg, pb, 0.30 * u);
+                cairo_pattern_add_color_stop_rgba(
+                    g2, 1.0, pr, pg, pb, 0.02);
+                cairo_set_source(cr, g2);
+                cairo_arc(cr, bx, by, br, 0, 6.2832);
+                cairo_fill(cr);
+                cairo_pattern_destroy(g2);
+                cairo_set_source_rgba(cr, ntint_r, ntint_g,
+                                      ntint_b, 0.35 * u);
+                cairo_set_line_width(cr, 1.6);
+                cairo_arc(cr, bx, by, br, 0, 6.2832);
+                cairo_stroke(cr);
+            }
+        } else if (t < 3.0) {
+            double u = (t - 0.55) / 2.45;
+            double ease = 1.0 - pow(1.0 - u, 1.7);
+            double cx = (x + sin(u * 5.0 + phase) * 16.0) * 0.5;
+            double cy = (y - R * 0.72 - 640.0 * ease) * 0.5;
+            double br = R * (0.30 + 0.07 * u) * 0.5;
+            p->bx = cx;
+            p->by = cy;
+            p->br = br;
+            cairo_pattern_t *g = cairo_pattern_create_radial(
+                cx, cy + br * 0.35, 0, cx, cy, br);
+            cairo_pattern_add_color_stop_rgba(g, 0.0, pr, pg,
+                                              pb, 0.50);
+            cairo_pattern_add_color_stop_rgba(g, 0.55, pr, pg,
+                                              pb, 0.20);
+            cairo_pattern_add_color_stop_rgba(g, 1.0, pr, pg,
+                                              pb, 0.03);
+            cairo_set_source(cr, g);
+            cairo_arc(cr, cx, cy, br, 0, 6.2832);
+            cairo_fill(cr);
+            cairo_pattern_destroy(g);
+            cairo_set_source_rgba(cr, ntint_r, ntint_g,
+                                  ntint_b, 0.55);
+            cairo_set_line_width(cr, 1.8);
+            cairo_arc(cr, cx, cy, br, 0, 6.2832);
+            cairo_stroke(cr);
+            cairo_set_source_rgba(cr, ntint_r, ntint_g,
+                                  ntint_b, 0.50);
+            cairo_set_line_width(cr, br * 0.15);
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+            cairo_arc(cr, cx, cy, br * 0.80, 3.35, 4.45);
+            cairo_stroke(cr);
+            cairo_set_source_rgba(cr, ntint_r, ntint_g,
+                                  ntint_b, 0.85);
+            cairo_arc(cr, cx + br * 0.32, cy - br * 0.30, 2.6,
+                      0, 6.2832);
+            cairo_fill(cr);
+        } else {
+            double v = (t - 3.0) / 0.8;
+            double ease = 1.0 - (1.0 - v) * (1.0 - v);
+            for (int i = 0; i < 10; i++) {
+                double ang = i * 2.39996 + phase;
+                double dist = (34.0 + 30.0 * fmod(i * 0.61803,
+                                                  1.0)) * ease;
+                double sx = p->bx + dist * cos(ang);
+                double sy = p->by + dist * sin(ang) - 6.0 * v;
+                double sz = (9.0 - 5.0 * v)
+                    * (0.7 + 0.3 * fmod(i * 0.37, 1.0));
+                cairo_set_source_rgba(cr, pr, pg, pb,
+                                      0.9 * (1.0 - v));
+                cairo_move_to(cr, sx, sy - sz);
+                cairo_line_to(cr, sx + sz * 0.28, sy - sz * 0.28);
+                cairo_line_to(cr, sx + sz, sy);
+                cairo_line_to(cr, sx + sz * 0.28, sy + sz * 0.28);
+                cairo_line_to(cr, sx, sy + sz);
+                cairo_line_to(cr, sx - sz * 0.28, sy + sz * 0.28);
+                cairo_line_to(cr, sx - sz, sy);
+                cairo_line_to(cr, sx - sz * 0.28, sy - sz * 0.28);
+                cairo_close_path(cr);
+                cairo_fill(cr);
+            }
+            if (v < 0.6) {
+                cairo_set_source_rgba(cr, ntint_r, ntint_g,
+                                      ntint_b,
+                                      0.30 * (1.0 - v / 0.6));
+                cairo_set_line_width(cr, 1.6);
+                cairo_arc(cr, p->bx, p->by, p->br + 30.0 * v,
+                          0, 6.2832);
+                cairo_stroke(cr);
+            }
+        }
+    }
+}
+
 /* per-stage draw costs (ms), averaged into the fps line:
  * bands, underlay, weather, rest — measured 2026-12-28
  * after Boss called the rain frame rate unconvincing */
@@ -1086,6 +1309,10 @@ static void buffer_draw(struct buffer *b) {
                  (float)a);
         }
     }
+    /* thank-you bubbles ride above the beads (Boss,
+     * 2026-12-30): an event, not ambience — they fly in
+     * any weather */
+    pops_draw(cr);
     stg_ms[3] += stg_mark(&sm);
     stg_n++;
     cairo_surface_flush(b->cs);
